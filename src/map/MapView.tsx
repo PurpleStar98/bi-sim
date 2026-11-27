@@ -1,0 +1,434 @@
+/**
+ * Karten-Komponente auf Basis von MapLibre GL JS (native Rotation, Touch-Gesten, Vektorkarten).
+ * Funktionen: beschriftungsfreie Basiskarte, Overlays (Linien/Punkte/Beschriftungen),
+ * Rotation (Norden / Fahrtrichtung / manuell), Zeichenmodus für Freihandrouten.
+ */
+import * as maplibregl from 'maplibre-gl';
+import type { GeoJSONSource, Map as MLMap } from 'maplibre-gl';
+import type * as GeoJSON from 'geojson';
+import 'maplibre-gl/dist/maplibre-gl.css';
+// MapLibre-Worker als eigene Datei ausliefern (wird vom Service Worker offline gespeichert)
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { useEffect, useRef, useState } from 'react';
+import type { Dataset } from '../data/dataset';
+import { FLAG_CAR } from '../data/dataset';
+import type { LngLat } from '../geo/geo';
+import { useIsDark, useSettings } from '../settings/settings';
+import { fetchOnlineStyle, offlineStyle, ROAD_COLORS } from './style';
+
+export interface LineOverlay {
+  coords: LngLat[][];
+  color: string;
+  width?: number;
+  opacity?: number;
+  dash?: number[];
+  casing?: boolean;
+}
+export interface PointOverlay {
+  p: LngLat;
+  color: string;
+  radius?: number;
+  stroke?: string;
+}
+export interface LabelOverlay {
+  p: LngLat;
+  text: string;
+  tone?: 'ok' | 'bad' | 'info' | 'neutral';
+}
+
+export interface MapHandle {
+  map: MLMap;
+  setLines(id: string, lines: LineOverlay[]): void;
+  setPoints(id: string, pts: PointOverlay[]): void;
+  setLabels(id: string, labels: LabelOverlay[]): void;
+  clear(id?: string): void;
+  fit(points: LngLat[] | [number, number, number, number], opts?: { padding?: number; maxZoom?: number; bearing?: number; duration?: number; sheet?: boolean; bar?: boolean }): void;
+  metersPerPixel(): number;
+  setBearing(b: number, duration?: number): void;
+  setArrow(id: string, p: LngLat | null, heading?: number): void;
+}
+
+interface Props {
+  ds: Dataset | null;
+  onReady?: (h: MapHandle) => void;
+  onClick?: (p: LngLat, mpp: number) => void;
+  drawMode?: boolean;
+  onStroke?: (stroke: LngLat[]) => void;
+  allowRotate?: boolean;
+  onBearingChange?: (b: number) => void;
+  className?: string;
+  showDistricts?: boolean;
+  initial?: { center: LngLat; zoom: number; bearing?: number };
+  label?: string;
+  children?: React.ReactNode;
+  imagery?: boolean;
+  /** Kompass ausblenden (z. B. wenn nach der Himmelsrichtung gefragt wird) */
+  compass?: boolean;
+}
+
+const BI_CENTER: LngLat = [8.532, 52.022];
+maplibregl.setWorkerUrl(workerUrl);
+
+/**
+ * Luftbilder (Digitale Orthophotos, Geobasis NRW, Lizenz dl-de/zero-2-0, kostenlos, ohne Schlüssel).
+ * Der WMTS-Dienst zählt seine Zoomstufen ab Stufe 5; die Umrechnung übernimmt dieses eigene Protokoll.
+ */
+export const DOP_ATTRIBUTION = 'Luftbild: © <a href="https://www.bezreg-koeln.nrw.de/geobasis-nrw" target="_blank" rel="noopener">Geobasis NRW</a> (dl-de/zero-2-0)';
+let protocolAdded = false;
+function ensureDopProtocol() {
+  if (protocolAdded) return;
+  protocolAdded = true;
+  maplibregl.addProtocol('nrwdop', async (params, abort) => {
+    const m = params.url.match(/nrwdop:\/\/(\d+)\/(\d+)\/(\d+)/);
+    if (!m) throw new Error('Ungültige Luftbild-Adresse');
+    const z = Number(m[1]);
+    const url = `https://www.wmts.nrw.de/geobasis/wmts_nw_dop/tiles/nw_dop/EPSG_3857_16/${String(z - 5).padStart(2, '0')}/${m[2]}/${m[3]}`;
+    const r = await fetch(url, { signal: abort.signal });
+    if (!r.ok) throw new Error(`Luftbild nicht verfügbar (${r.status})`);
+    return { data: await r.arrayBuffer() };
+  });
+}
+let roadsCache: GeoJSON.FeatureCollection | null = null;
+
+function roadsGeoJson(ds: Dataset): GeoJSON.FeatureCollection {
+  if (roadsCache) return roadsCache;
+  const major = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link', 'secondary_link']);
+  roadsCache = {
+    type: 'FeatureCollection',
+    features: ds.edges.map((e) => ({
+      type: 'Feature',
+      properties: { k: major.has(e.cls) ? 2 : e.flags & FLAG_CAR ? 1 : 0 },
+      geometry: { type: 'LineString', coordinates: e.coords },
+    })),
+  };
+  return roadsCache;
+}
+
+export function MapView(props: Props) {
+  const container = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MLMap | null>(null);
+  const overlays = useRef(new Map<string, { kind: 'line' | 'point'; data: LineOverlay[] | PointOverlay[] }>());
+  const labels = useRef(new Map<string, maplibregl.Marker[]>());
+  const propsRef = useRef(props);
+  propsRef.current = props;
+  const { settings } = useSettings();
+  const dark = useIsDark();
+  const [styleKind, setStyleKind] = useState<'online' | 'offline' | null>(null);
+  const [mapError, setMapError] = useState<string | null>(null);
+
+  // ---- Overlay-Hilfen
+  const applyLine = (map: MLMap, id: string, lines: LineOverlay[]) => {
+    const src = `ov-${id}`;
+    const fc: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: lines.flatMap((l, i) =>
+        l.coords.map((c) => ({ type: 'Feature' as const, properties: { i, color: l.color, width: l.width ?? 5, opacity: l.opacity ?? 0.9, casing: l.casing ? 1 : 0 }, geometry: { type: 'LineString' as const, coordinates: c } })),
+      ),
+    };
+    const dash = lines.find((l) => l.dash)?.dash;
+    if (map.getSource(src)) (map.getSource(src) as GeoJSONSource).setData(fc);
+    else {
+      map.addSource(src, { type: 'geojson', data: fc });
+      map.addLayer({ id: `${src}-case`, type: 'line', source: src, filter: ['==', ['get', 'casing'], 1], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': ['+', ['get', 'width'], 4], 'line-opacity': 0.9 } });
+      map.addLayer({ id: src, type: 'line', source: src, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['get', 'width'], 'line-opacity': ['get', 'opacity'], ...(dash ? { 'line-dasharray': dash } : {}) } });
+    }
+  };
+  const applyPoints = (map: MLMap, id: string, pts: PointOverlay[]) => {
+    const src = `ov-${id}`;
+    const fc: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: pts.map((p) => ({ type: 'Feature', properties: { color: p.color, r: p.radius ?? 7, stroke: p.stroke ?? '#ffffff' }, geometry: { type: 'Point', coordinates: p.p } })),
+    };
+    if (map.getSource(src)) (map.getSource(src) as GeoJSONSource).setData(fc);
+    else {
+      map.addSource(src, { type: 'geojson', data: fc });
+      map.addLayer({ id: src, type: 'circle', source: src, paint: { 'circle-color': ['get', 'color'], 'circle-radius': ['get', 'r'], 'circle-stroke-color': ['get', 'stroke'], 'circle-stroke-width': 2.5 } });
+    }
+  };
+  const addBaseLayers = (map: MLMap, kind: 'online' | 'offline') => {
+    const ds = propsRef.current.ds;
+    ensureDopProtocol();
+    if (!map.getSource('nrw-dop')) {
+      map.addSource('nrw-dop', { type: 'raster', tiles: ['nrwdop://{z}/{x}/{y}'], tileSize: 256, minzoom: 5, maxzoom: 20, attribution: DOP_ATTRIBUTION });
+      map.addLayer({ id: 'nrw-dop', type: 'raster', source: 'nrw-dop', layout: { visibility: propsRef.current.imagery ? 'visible' : 'none' } });
+    }
+    const col = dark ? ROAD_COLORS.dark : ROAD_COLORS.light;
+    // Offline: eigenes Straßennetz als Basiskarte. Online + dunkel: zusätzlich darüber, weil die
+    // dunkle Online-Karte Straßen in der Nahansicht nur sehr kontrastarm zeigt.
+    if (ds && (kind === 'offline' || dark) && !map.getSource('bisim-roads')) {
+      map.addSource('bisim-roads', { type: 'geojson', data: roadsGeoJson(ds) });
+      map.addLayer({ id: 'bisim-roads-case', type: 'line', source: 'bisim-roads', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': col.casing, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['match', ['get', 'k'], 2, 3, 1, 1.5, 0.8], 17, ['match', ['get', 'k'], 2, 16, 1, 11, 4]] } });
+      map.addLayer({ id: 'bisim-roads', type: 'line', source: 'bisim-roads', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'k'], 2, col.major, 1, col.minor, col.path], 'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['match', ['get', 'k'], 2, 2, 1, 0.8, 0.4], 17, ['match', ['get', 'k'], 2, 13, 1, 9, 2.5]] } });
+    }
+    if (ds && !map.getSource('bisim-districts')) {
+      const fc: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: ds.districts.map((d) => ({ type: 'Feature', properties: { name: d.name }, geometry: { type: 'MultiPolygon', coordinates: d.polys } })) };
+      map.addSource('bisim-districts', { type: 'geojson', data: fc });
+      map.addLayer({ id: 'bisim-districts', type: 'line', source: 'bisim-districts', layout: { visibility: settings.showDistrictBorders ? 'visible' : 'none' }, paint: { 'line-color': dark ? '#8d7bd6' : '#7a5fc9', 'line-width': 1.6, 'line-dasharray': [3, 2], 'line-opacity': 0.7 } });
+    }
+  };
+  const baseRef = useRef(addBaseLayers);
+  baseRef.current = addBaseLayers;
+  const reapplyOverlays = (map: MLMap) => {
+    for (const [id, o] of overlays.current) {
+      if (o.kind === 'line') applyLine(map, id, o.data as LineOverlay[]);
+      else applyPoints(map, id, o.data as PointOverlay[]);
+    }
+  };
+
+  // ---- Karte erzeugen
+  useEffect(() => {
+    if (!container.current) return;
+    let map: MLMap;
+    try {
+      map = new maplibregl.Map({
+        container: container.current,
+        style: offlineStyle(dark),
+        center: props.initial?.center ?? BI_CENTER,
+        zoom: props.initial?.zoom ?? 11.5,
+        bearing: props.initial?.bearing ?? 0,
+        minZoom: 9,
+        maxZoom: 19,
+        maxBounds: [[8.2, 51.82], [8.85, 52.22]],
+        attributionControl: { compact: true, customAttribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a> (ODbL)' },
+        dragRotate: true,
+        pitchWithRotate: false,
+        touchPitch: false,
+      });
+    } catch (e) {
+      setMapError(`Die Karte konnte nicht gestartet werden (WebGL nicht verfügbar?): ${(e as Error).message}`);
+      return;
+    }
+    map.addControl(new maplibregl.NavigationControl({ showCompass: props.compass !== false, visualizePitch: false, showZoom: true }), 'top-right');
+    map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+    mapRef.current = map;
+    const handle: MapHandle = {
+      map,
+      setLines(id, lines) {
+        overlays.current.set(id, { kind: 'line', data: lines });
+        if (map.isStyleLoaded() || map.getStyle()) applyLine(map, id, lines);
+      },
+      setPoints(id, pts) {
+        overlays.current.set(id, { kind: 'point', data: pts });
+        if (map.getStyle()) applyPoints(map, id, pts);
+      },
+      setLabels(id, list) {
+        labels.current.get(id)?.forEach((m) => m.remove());
+        const markers = list.map((l) => {
+          const el = document.createElement('div');
+          el.className = `map-label tone-${l.tone ?? 'neutral'}`;
+          el.textContent = l.text;
+          return new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -8] }).setLngLat(l.p).addTo(map);
+        });
+        labels.current.set(id, markers);
+      },
+      clear(id) {
+        const ids = id ? [id] : [...overlays.current.keys()];
+        for (const i of ids) {
+          overlays.current.delete(i);
+          const src = `ov-${i}`;
+          for (const l of [`${src}-case`, src]) if (map.getLayer(l)) map.removeLayer(l);
+          if (map.getSource(src)) map.removeSource(src);
+        }
+        const lids = id ? [id] : [...labels.current.keys()];
+        for (const i of lids) {
+          labels.current.get(i)?.forEach((m) => m.remove());
+          labels.current.delete(i);
+        }
+      },
+      fit(points, opts = {}) {
+        let b: [number, number, number, number];
+        if (points.length === 4 && typeof points[0] === 'number') b = points as [number, number, number, number];
+        else {
+          const pts = points as LngLat[];
+          if (!pts.length) return;
+          b = [Infinity, Infinity, -Infinity, -Infinity];
+          for (const [x, y] of pts) b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)];
+        }
+        const w = container.current?.clientWidth ?? 400;
+        const h = container.current?.clientHeight ?? 600;
+        const pad = Math.min(opts.padding ?? 50, w / 5, h / 6);
+        // Bei eingeblendetem Ergebnisfeld: unten (Handy) bzw. rechts (Desktop) Platz lassen
+        const wide = w >= 700;
+        // top: Platz für die Ausrichtungsleiste; bar: Werkzeugleiste unten
+        const top = pad + 44;
+        const padding = opts.sheet
+          ? wide
+            ? { top, left: pad, bottom: pad, right: Math.min(470, w / 2) }
+            : { top, left: pad, right: pad, bottom: Math.min(h * 0.5, h - top - pad - 60) }
+          : opts.bar
+            ? { top, left: pad, right: pad, bottom: Math.min(wide ? pad + 70 : pad + 130, h / 3) }
+            : { top, left: pad, right: pad, bottom: pad };
+        map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding, maxZoom: opts.maxZoom ?? 17, bearing: opts.bearing ?? map.getBearing(), duration: opts.duration ?? 500 });
+      },
+      metersPerPixel() {
+        const lat = map.getCenter().lat;
+        return (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom());
+      },
+      setBearing(b, duration = 450) {
+        map.easeTo({ bearing: b, duration });
+      },
+      setArrow(id, p, heading = 0) {
+        labels.current.get(`arrow-${id}`)?.forEach((m) => m.remove());
+        labels.current.delete(`arrow-${id}`);
+        if (!p) return;
+        const el = document.createElement('div');
+        el.className = 'map-arrow';
+        el.innerHTML = '<svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="rgba(232,89,12,.18)"/><path d="M20 4 L30 30 L20 24 L10 30 Z" fill="#e8590c" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
+        const m = new maplibregl.Marker({ element: el, rotation: heading, rotationAlignment: 'map', pitchAlignment: 'map' }).setLngLat(p).addTo(map);
+        labels.current.set(`arrow-${id}`, [m]);
+      },
+    };
+    map.on('click', (e) => {
+      if (propsRef.current.drawMode) return;
+      propsRef.current.onClick?.([e.lngLat.lng, e.lngLat.lat], handle.metersPerPixel());
+    });
+    map.on('rotate', () => propsRef.current.onBearingChange?.(map.getBearing()));
+    map.on('style.load', () => {
+      baseRef.current(map, (map as unknown as { _bisimKind?: 'online' | 'offline' })._bisimKind ?? 'offline');
+      reapplyOverlays(map);
+    });
+    map.once('load', () => propsRef.current.onReady?.(handle));
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      overlays.current.clear();
+      labels.current.clear();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ---- Stil wählen (online mit Rückfall auf offline)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    let alive = true;
+    const want = settings.basemap === 'offline' || (settings.basemap === 'auto' && typeof navigator !== 'undefined' && !navigator.onLine) ? 'offline' : 'online';
+    (async () => {
+      let style = offlineStyle(dark);
+      let kind: 'online' | 'offline' = 'offline';
+      if (want === 'online') {
+        try {
+          style = await fetchOnlineStyle(dark);
+          kind = 'online';
+        } catch {
+          kind = 'offline';
+        }
+      }
+      if (!alive) return;
+      (map as unknown as { _bisimKind?: string })._bisimKind = kind;
+      setStyleKind(kind);
+      map.setStyle(style, { diff: false });
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.basemap, dark, props.ds]);
+
+  // ---- Luftbild ein/aus (eigene Straßenlinien dann ausblenden, damit das Bild unverfälscht bleibt)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const vis = props.imagery ? 'visible' : 'none';
+    if (map.getLayer('nrw-dop')) map.setLayoutProperty('nrw-dop', 'visibility', vis);
+    for (const l of ['bisim-roads-case', 'bisim-roads']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', props.imagery ? 'none' : 'visible');
+  }, [props.imagery, styleKind]);
+
+  // ---- Bezirksgrenzen ein/aus
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map?.getLayer('bisim-districts')) map.setLayoutProperty('bisim-districts', 'visibility', settings.showDistrictBorders && props.showDistricts !== false ? 'visible' : 'none');
+  }, [settings.showDistrictBorders, props.showDistricts, styleKind]);
+
+  // ---- Rotation erlauben/sperren
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (props.allowRotate) {
+      map.dragRotate.enable();
+      map.touchZoomRotate.enableRotation();
+    } else {
+      map.dragRotate.disable();
+      map.touchZoomRotate.disableRotation();
+    }
+  }, [props.allowRotate]);
+
+  // ---- Zeichenmodus
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const el = map.getCanvasContainer();
+    if (!props.drawMode) {
+      map.dragPan.enable();
+      map.touchZoomRotate.enable();
+      if (!propsRef.current.allowRotate) map.touchZoomRotate.disableRotation();
+      map.doubleClickZoom.enable();
+      el.style.cursor = '';
+      el.style.touchAction = '';
+      return;
+    }
+    map.dragPan.disable();
+    map.touchZoomRotate.disable();
+    map.doubleClickZoom.disable();
+    el.style.cursor = 'crosshair';
+    el.style.touchAction = 'none';
+    let pointer: number | null = null;
+    let stroke: LngLat[] = [];
+    let lastPx: [number, number] | null = null;
+    const pos = (e: PointerEvent): [number, number] => {
+      const r = el.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+    const live = (s: LngLat[]) => {
+      overlays.current.set('draw-live', { kind: 'line', data: [{ coords: [s], color: '#e8590c', width: 4, opacity: 0.9 }] });
+      applyLine(map, 'draw-live', [{ coords: [s], color: '#e8590c', width: 4, opacity: 0.9 }]);
+    };
+    const down = (e: PointerEvent) => {
+      if (pointer !== null) return;
+      pointer = e.pointerId;
+      el.setPointerCapture?.(e.pointerId);
+      const px = pos(e);
+      lastPx = px;
+      const ll = map.unproject(px);
+      stroke = [[ll.lng, ll.lat]];
+      e.preventDefault();
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return;
+      const px = pos(e);
+      if (lastPx && Math.hypot(px[0] - lastPx[0], px[1] - lastPx[1]) < 4) return;
+      lastPx = px;
+      const ll = map.unproject(px);
+      stroke.push([ll.lng, ll.lat]);
+      live(stroke);
+      e.preventDefault();
+    };
+    const up = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return;
+      pointer = null;
+      if (stroke.length > 1) propsRef.current.onStroke?.(stroke);
+      stroke = [];
+      overlays.current.delete('draw-live');
+      if (map.getSource('ov-draw-live')) (map.getSource('ov-draw-live') as GeoJSONSource).setData({ type: 'FeatureCollection', features: [] });
+    };
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    return () => {
+      el.removeEventListener('pointerdown', down);
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+    };
+  }, [props.drawMode]);
+
+  return (
+    <div className={`map-wrap ${props.className ?? ''}`}>
+      <div ref={container} className="map" aria-label={props.label ?? 'Karte'} data-testid="map" data-style={styleKind ?? ''} data-imagery={props.imagery ? '1' : '0'} />
+      {mapError && <div className="map-error">{mapError}</div>}
+      {props.children}
+      {styleKind === 'offline' && settings.basemap !== 'offline' && <div className="map-badge" title="Online-Karte nicht erreichbar">Offline-Karte</div>}
+    </div>
+  );
+}

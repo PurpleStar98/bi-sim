@@ -1,0 +1,90 @@
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { kvGet, kvSet } from '../storage/db';
+
+export type Orientation = 'north' | 'heading' | 'manual';
+export interface Settings {
+  theme: 'system' | 'light' | 'dark';
+  basemap: 'auto' | 'online' | 'offline';
+  orientation: Orientation;
+  quizCount: number;
+  quizDifficulty: 1 | 2 | 3;
+  quizTimeLimit: number; // Sekunden, 0 = aus
+  dailyMinutes: number;
+  mapillaryToken: string;
+  favoriteDistricts: string[];
+  showDistrictBorders: boolean;
+  streak: boolean; // Trainingsserie anzeigen
+  areaKey: string; // zuletzt gewähltes Trainingsgebiet
+  imagery: boolean; // Luftbild in Simulation/Kreuzungsaufgaben bevorzugen
+  photoSource: 'auto' | 'mapillary' | 'panoramax' | 'none';
+  startPointId: string; // '' = zufälliger Start
+  dailyFromStart: boolean; // Routen im Tagestraining ab eigenem Startpunkt
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: 'system',
+  basemap: 'auto',
+  orientation: 'north',
+  quizCount: 10,
+  quizDifficulty: 1,
+  quizTimeLimit: 0,
+  dailyMinutes: 12,
+  mapillaryToken: '',
+  favoriteDistricts: [],
+  showDistrictBorders: true,
+  streak: true,
+  areaKey: '',
+  imagery: true,
+  photoSource: 'auto',
+  startPointId: '',
+  dailyFromStart: false,
+};
+
+interface Ctx {
+  settings: Settings;
+  update: (patch: Partial<Settings>) => void;
+  loaded: boolean;
+}
+const SettingsContext = createContext<Ctx>({ settings: DEFAULT_SETTINGS, update: () => {}, loaded: false });
+
+export function SettingsProvider({ children }: { children: ReactNode }) {
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    kvGet<Partial<Settings>>('settings', {})
+      .then((s) => setSettings({ ...DEFAULT_SETTINGS, ...s }))
+      .catch(() => {})
+      .finally(() => setLoaded(true));
+  }, []);
+  useEffect(() => {
+    const root = document.documentElement;
+    if (settings.theme === 'system') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', settings.theme);
+  }, [settings.theme]);
+  const update = useCallback((patch: Partial<Settings>) => {
+    setSettings((cur) => {
+      const next = { ...cur, ...patch };
+      kvSet('settings', next).catch(() => {});
+      return next;
+    });
+  }, []);
+  return <SettingsContext.Provider value={{ settings, update, loaded }}>{children}</SettingsContext.Provider>;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export const useSettings = () => useContext(SettingsContext);
+
+/** Liefert, ob aktuell ein dunkles Farbschema aktiv ist. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useIsDark() {
+  const { settings } = useSettings();
+  const [sysDark, setSysDark] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches);
+  useEffect(() => {
+    if (typeof matchMedia === 'undefined') return;
+    const m = matchMedia('(prefers-color-scheme: dark)');
+    const fn = () => setSysDark(m.matches);
+    m.addEventListener('change', fn);
+    return () => m.removeEventListener('change', fn);
+  }, []);
+  return settings.theme === 'dark' || (settings.theme === 'system' && sysDark);
+}

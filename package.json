@@ -1,0 +1,39 @@
+{
+  "name": "bi-sim",
+  "private": true,
+  "version": "0.3.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host --port 4173",
+    "lint": "oxlint src tests scripts",
+    "test": "vitest run",
+    "test:e2e": "npm run build && playwright test",
+    "data:download": "node scripts/download-data.mjs",
+    "data:build": "node scripts/build-data.mjs",
+    "data:update": "npm run data:download && npm run data:build"
+  },
+  "dependencies": {
+    "idb": "^8.0.4",
+    "maplibre-gl": "^6.19.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "fake-indexeddb": "^6.2.8",
+    "oxlint": "^1.90.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.6",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
+  },
+  "description": "BI-SIM – Bielefeld Orientation Simulator: Orientierungstraining als Progressive Web App"
+}

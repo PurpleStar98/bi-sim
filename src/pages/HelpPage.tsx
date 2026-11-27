@@ -1,0 +1,69 @@
+import { useDataset } from '../data/useDataset';
+import { Card, Loading } from '../components/ui';
+import { Page } from '../components/Layout';
+
+export function HelpPage() {
+  const { ds } = useDataset();
+  return (
+    <Page title="Hilfe & Daten">
+      <Card title="Kurzanleitung">
+        <ol>
+          <li><strong>Tagestraining</strong> (Startseite): adaptiver Mix aus Wiederholungen, Schwächen, neuen Straßen, Zusammenhängen, Route/Simulation – jeder Schritt mit Begründung.</li>
+          <li><strong>Karte</strong> (Ortskenntnis): Heatmap deines Wissens je Straße; Straße antippen für Details und gezieltes Training. Grau = untrainiert, gestrichelt = wenige Daten.</li>
+          <li><strong>Straßenquiz</strong>: Straßenname lesen, auf der unbeschrifteten Karte antippen. Zoomen/Verschieben ist erlaubt.</li>
+          <li><strong>Route</strong>: Start (grün) und Ziel (rot) verbinden. Beim Zeichnen schaltet der Knopf unten zwischen „Zeichnen“ und „Karte bewegen“ um.</li>
+          <li><strong>Simulation</strong>: unbekannter Startpunkt im Luftbild (oder Straßenfoto), in Fahrtrichtung (FR) gedreht – Straße erkennen, Lage bestimmen, dann ein genanntes Ziel auf der Karte suchen und die Route zeichnen.</li>
+          <li><strong>Trainingsgebiete</strong>: Bezirke kombinieren oder einen eigenen Umriss ziehen; das gewählte Gebiet gilt für alle Trainings.</li>
+          <li><strong>Kreuzungen</strong> und <strong>Stadtbezirke</strong>: gezieltes Training des Straßennetzes.</li>
+          <li>Kartenausrichtung unten links: „N oben“, „Richtung oben“ oder „Drehen“ (zwei Finger). Der Kompass oben rechts stellt Norden wieder her.</li>
+        </ol>
+      </Card>
+      <Card title="Datenquelle">
+        {!ds ? (
+          <Loading />
+        ) : (
+          <>
+            <p>
+              Straßennetz und Stadtbezirke: <strong>OpenStreetMap</strong> – {ds.meta.attribution}. Datenstand: {ds.meta.osmDataTimestamp ? new Date(ds.meta.osmDataTimestamp).toLocaleDateString('de-DE') : 'unbekannt'} ({ds.meta.source}), aufbereitet am {new Date(ds.meta.builtAt).toLocaleDateString('de-DE')}.
+            </p>
+            <table className="table">
+              <tbody>
+                <tr><td>Straßen (Lernobjekte)</td><td className="num">{ds.streets.length}</td></tr>
+                <tr><td>Straßenabschnitte</td><td className="num">{ds.edges.length}</td></tr>
+                <tr><td>Kreuzungen</td><td className="num">{ds.intersections.length}</td></tr>
+                <tr><td>Stadtbezirke</td><td className="num">{ds.districts.length}</td></tr>
+                <tr><td>Gleichnamige Straßen an mehreren Orten</td><td className="num">{String(ds.meta.report.duplicateNames ?? '–')}</td></tr>
+              </tbody>
+            </table>
+            {ds.meta.report.warnings.length > 0 && (
+              <ul className="muted small">
+                {ds.meta.report.warnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </Card>
+      <Card title="Externe Dienste">
+        <ul>
+          <li><strong>Geobasis NRW</strong> (www.wmts.nrw.de): Luftbilder (Digitale Orthophotos), kostenlos, ohne Schlüssel, Lizenz „Datenlizenz Deutschland – Zero“. Abgerufen werden die angesehenen Bildausschnitte.</li>
+          <li><strong>Panoramax</strong> (api.panoramax.xyz) – für Straßenfotos ohne Token: freie Fotos (CC BY-SA), in Bielefeld bisher wenige. Beim Suchen wird der Kartenausschnitt bzw. Startort übertragen.</li>
+          <li><strong>OpenFreeMap</strong> (tiles.openfreemap.org): Hintergrundkarte, kostenlos, ohne Schlüssel. Beim Laden werden Kartenausschnitte abgefragt (dabei sieht der Dienst deine IP-Adresse). Abschaltbar über „Offline-Karte“.</li>
+          <li><strong>Mapillary</strong> (graph.mapillary.com) – nur wenn du einen Token einträgst: Straßenbilder für die Simulation, kostenlos, Bilder unter CC BY-SA.</li>
+          <li>Routing, Map-Matching, Bewertung und Lernsystem laufen vollständig auf deinem Gerät. Es gibt keinen BI-SIM-Server und kein Konto.</li>
+        </ul>
+      </Card>
+      <Card title="Grenzen">
+        <ul className="small">
+          <li>Datenqualität entspricht OpenStreetMap. Routing berücksichtigt Einbahnstraßen und die in OSM erfassten Abbiegeverbote (an Knoten); Wenden nur in Sackgassen.</li>
+          <li>Fahrzeiten sind grobe Schätzungen aus Tempolimits, ohne Ampeln und Verkehr.</li>
+          <li>Adressen (Hausnummern) sind nicht enthalten – Start und Ziel sind Kreuzungen oder Straßenpunkte.</li>
+          <li>Offline funktionieren Training und Offline-Karte; die Online-Hintergrundkarte nur für bereits angesehene Ausschnitte, Straßenbilder gar nicht.</li>
+          <li>Kleinere Stadtteile sind in OSM für Bielefeld nicht flächendeckend erfasst. Eigene Gebiete (z. B. dein Alltagsgebiet) lassen sich unter „Trainingsgebiete“ aus Bezirken und gezeichneten Umrissen zusammenstellen.</li>
+        </ul>
+      </Card>
+      <p className="muted small">BI-SIM ist ein persönliches Trainingsprojekt und verwendet ausschließlich öffentlich verfügbare Daten.</p>
+    </Page>
+  );
+}

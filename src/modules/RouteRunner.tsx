@@ -1,0 +1,322 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { Dataset } from '../data/dataset';
+import { bearing, formatDistance, haversine, LocalProjection, type LngLat } from '../geo/geo';
+import { scoreFromDistance } from '../learning/quiz';
+import { recordAnswer } from '../learning/service';
+import { useSessionLog } from '../learning/session';
+import { MapView, type MapHandle } from '../map/MapView';
+import { useOrientation } from '../map/useOrientation';
+import { describeRoute, evaluateRoute, formatDuration, type RouteFeedback } from '../routing/evaluate';
+import { nearestNode, pathGeometry, routeVia, type Step } from '../routing/graph';
+import { matchDrawing } from '../routing/mapMatch';
+import type { RouteTask } from '../tasks/routeTasks';
+import { OrientationBar, Segmented } from '../components/ui';
+import { segmentChain, pathThroughSelection } from '../routing/selection';
+
+type InputMode = 'draw' | 'segments' | 'via';
+const REF_COLORS = ['#1c7ed6', '#7048e8', '#0ca678'];
+
+interface Props {
+  ds: Dataset;
+  task: RouteTask;
+  heading?: number | null; // z. B. aus der Simulation
+  headingLabel?: string;
+  onDone?: (fb: RouteFeedback | null) => void;
+  onNewTask?: () => void;
+  embedded?: boolean;
+  /** Ziel wird nur genannt und muss zuerst auf der Karte gefunden werden */
+  locateTarget?: boolean;
+  onTargetFound?: (score: number) => void;
+  info?: ReactNode;
+}
+
+export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask, embedded, locateTarget, onTargetFound, info }: Props) {
+  const [handle, setHandle] = useState<MapHandle | null>(null);
+  const [input, setInput] = useState<InputMode>('draw');
+  const [drawing, setDrawing] = useState(true); // true = Zeichnen, false = Karte bewegen
+  const [strokes, setStrokes] = useState<LngLat[][]>([]);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [via, setVia] = useState<number[]>([]);
+  const [fb, setFb] = useState<RouteFeedback | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
+  const [found, setFound] = useState<{ dist: number; score: number } | null>(null);
+  const finding = !!locateTarget && !found;
+  const mppAtDraw = useRef(3);
+  const t0 = useRef(performance.now());
+  const session = useSessionLog('route');
+  const dirToTarget = useMemo(() => bearing(task.start.point, task.target.point), [task]);
+  const orient = useOrientation(handle, heading ?? dirToTarget, heading != null ? { initial: 'heading' } : {});
+
+  // Aufgabe darstellen
+  useEffect(() => {
+    if (!handle) return;
+    handle.clear();
+    setStrokes([]);
+    setSelected([]);
+    setVia([]);
+    setFb(null);
+    setFound(null);
+    t0.current = performance.now();
+    if (locateTarget) {
+      // Ziel noch verborgen: Ausschnitt rund um den Start (2,5 km), unabhängig von der Lage des Ziels
+      const pr = new LocalProjection(task.start.point[1], task.start.point[0]);
+      handle.fit([pr.toLngLat(-2500, -2500), pr.toLngLat(2500, 2500)], { padding: 10, bearing: handle.map.getBearing() });
+    } else handle.fit([task.start.point, task.target.point], { padding: 50, maxZoom: 16, bearing: handle.map.getBearing(), bar: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handle, task]);
+
+  // Start/Ziel und Eingaben zeichnen
+  useEffect(() => {
+    if (!handle) return;
+    handle.setPoints('ends', [{ p: task.start.point, color: '#2f9e44', radius: 9 }, ...(finding ? [] : [{ p: task.target.point, color: '#e03131', radius: 9 }])]);
+    handle.setLabels('ends', [{ p: task.start.point, text: 'Start', tone: 'ok' }, ...(finding ? [] : [{ p: task.target.point, text: 'Ziel', tone: 'bad' as const }])]);
+  }, [handle, task, fb, finding]);
+
+  const viaPath = useMemo(() => (via.length ? routeVia(ds, [task.start.node, ...via, task.target.node], 'car-time') : null), [ds, via, task]);
+
+  useEffect(() => {
+    if (!handle || fb) return;
+    handle.setLines('strokes', input === 'draw' ? [{ coords: strokes, color: '#e8590c', width: 4 }] : []);
+    handle.setLines('selected', input === 'segments' ? [{ coords: selected.map((e) => ds.edges[e].coords), color: '#e8590c', width: 6, casing: true }] : []);
+    handle.setLines('via', input === 'via' && viaPath ? [{ coords: [pathGeometry(ds, viaPath.steps)], color: '#e8590c', width: 5, casing: true }] : []);
+    handle.setPoints('via-pts', input === 'via' ? via.map((n) => ({ p: ds.nodes[n], color: '#fd7e14', radius: 6 })) : []);
+  }, [handle, strokes, selected, via, viaPath, input, ds, fb]);
+
+  const onStroke = useCallback(
+    (s: LngLat[]) => {
+      if (handle) mppAtDraw.current = Math.max(mppAtDraw.current * 0.5, handle.metersPerPixel());
+      setStrokes((cur) => [...cur, s]);
+    },
+    [handle],
+  );
+
+  const findTarget = async (p: LngLat) => {
+    const st = task.target.street !== undefined ? ds.streets[task.target.street] : null;
+    const dist = task.target.kind === 'strasse' && st ? ds.distanceToStreet(p, st).dist : haversine(p, task.target.point);
+    const score = scoreFromDistance(dist, 60);
+    setFound({ dist, score });
+    onTargetFound?.(score);
+    if (task.target.intersectionId) {
+      await recordAnswer({ id: `intersection:${task.target.intersectionId}`, kind: 'intersection', ref: `intersection:${task.target.intersectionId}`, label: task.target.label.replace(/^Kreuzung /, ''), module: 'route', score, ms: performance.now() - t0.current, slowMs: 30000, errorType: score < 0.5 ? 'falsche-gegend' : undefined });
+    }
+    t0.current = performance.now();
+    if (handle) {
+      handle.setPoints('find', [{ p, color: '#fd7e14', radius: 7 }]);
+      handle.setLines('find', [{ coords: [[p, task.target.point]], color: '#fd7e14', width: 2, dash: [2, 2] }]);
+      handle.fit([task.start.point, task.target.point, p], { padding: 50, maxZoom: 16, bar: true });
+    }
+  };
+
+  const onClick = (p: LngLat, mpp: number) => {
+    if (fb) return;
+    if (finding) {
+      findTarget(p);
+      return;
+    }
+    if (input === 'segments') {
+      const near = ds.edgesNear(p, Math.max(15, mpp * 16))[0];
+      if (!near) return setHint('Hier ist kein Straßenabschnitt – tippe direkt auf eine Straße.');
+      setHint(null);
+      const chain = segmentChain(ds, near.edge.id);
+      setSelected((cur) => (cur.includes(near.edge.id) ? cur.filter((e) => !chain.includes(e)) : [...cur, ...chain.filter((e) => !cur.includes(e))]));
+    } else if (input === 'via') {
+      const n = nearestNode(ds, p, Math.max(60, mpp * 30));
+      if (n === null) return setHint('Keine befahrbare Straße in der Nähe – tippe näher an eine Straße.');
+      setHint(null);
+      if (n !== task.start.node && n !== task.target.node) setVia((cur) => [...cur, n]);
+    }
+  };
+
+  const undo = () => {
+    if (input === 'draw') setStrokes((s) => s.slice(0, -1));
+    if (input === 'segments') setSelected((s) => s.slice(0, -1));
+    if (input === 'via') setVia((s) => s.slice(0, -1));
+  };
+  const clearAll = () => {
+    setStrokes([]);
+    setSelected([]);
+    setVia([]);
+  };
+  const hasInput = input === 'draw' ? strokes.length > 0 : input === 'segments' ? selected.length > 0 : via.length > 0;
+
+  const submit = async () => {
+    setBusy(true);
+    await new Promise((r) => setTimeout(r, 20));
+    let steps: Step[] = [];
+    let ctx: { offRoadShare?: number; gaps?: number } = {};
+    const extraNotes: string[] = [];
+    if (input === 'draw') {
+      const line = strokes.flat();
+      const radius = Math.max(20, Math.min(70, mppAtDraw.current * 14));
+      const m = matchDrawing(ds, line, { radius });
+      steps = m.steps;
+      ctx = { offRoadShare: m.offRoadShare, gaps: m.segments.length > 1 ? m.segments.length - 1 : 0 };
+    } else if (input === 'segments') {
+      const r = pathThroughSelection(ds, selected, task.start.node, task.target.node);
+      steps = r.steps;
+      if (!r.steps.length) extraNotes.push('Die gewählten Abschnitte schließen nicht an den Startpunkt an. Beginne die Auswahl am Start.');
+      if (r.unused > 0) extraNotes.push(`${r.unused} gewählte Abschnitt(e) gehören nicht zur durchgehenden Strecke.`);
+    } else {
+      steps = viaPath?.steps ?? [];
+      extraNotes.push('Bei Zwischenpunkten wird zwischen den Punkten automatisch der schnellste Weg gewählt – bewertet wird deine Wahl der Zwischenpunkte.');
+    }
+    const res = evaluateRoute(ds, steps, task.start.node, task.target.node, { ...ctx, startStep: task.startStep });
+    res.notes.push(...extraNotes);
+    const ms = performance.now() - t0.current;
+    if (res.score !== null) {
+      await recordAnswer({
+        id: `route:${task.id}`, kind: 'route', ref: task.id, label: `${task.start.label} → ${task.target.label}`, district: task.district ?? ds.districtOf(task.start.point) ?? undefined,
+        module: 'route', score: res.score, ms, slowMs: 240000, errorType: res.score < 0.5 ? (!res.reachedTarget ? 'nicht-erreicht' : res.turnIssues.length || res.onewayViolations.length ? 'route-unfahrbar' : 'umweg') : undefined,
+        streets: [...new Set((res.references[0]?.steps ?? []).map((s) => ds.edges[s.edge].street).filter((x) => x >= 0))].filter((i) => (res.references[0]?.steps ?? []).reduce((a, st) => a + (ds.edges[st.edge].street === i ? ds.edges[st.edge].len : 0), 0) >= 150).map((i) => ds.streets[i].id),
+        detail: { input, ratio: res.ratioLen, len: Math.round(res.user.len) },
+      });
+      session.log(res.score, ms);
+      await session.finish();
+    }
+    setFb(res);
+    setBusy(false);
+    setDrawing(false);
+    if (handle) {
+      handle.clear('strokes');
+      handle.clear('selected');
+      handle.clear('via');
+      handle.clear('via-pts');
+      handle.clear('find');
+      res.references.forEach((r, i) => handle.setLines(`ref${i}`, [{ coords: [pathGeometry(ds, r.steps)], color: REF_COLORS[i], width: 4, opacity: 0.75, dash: i ? [2, 1] : undefined }]));
+      handle.setLines('user', [{ coords: [pathGeometry(ds, res.user.steps)], color: '#e8590c', width: 6, casing: true }]);
+      if (input === 'draw') handle.setLines('drawn', [{ coords: strokes, color: '#e8590c', width: 2, opacity: 0.5, dash: [1, 2] }]);
+      const pts = [task.start.point, task.target.point, ...pathGeometry(ds, res.user.steps)];
+      handle.fit(pts, { padding: 40, maxZoom: 16, sheet: true });
+    }
+  };
+
+  const retry = () => {
+    if (!handle) return;
+    ['user', 'drawn', 'ref0', 'ref1', 'ref2'].forEach((i) => handle.clear(i));
+    setFb(null);
+    clearAll();
+    t0.current = performance.now();
+  };
+
+  const scoreTone = fb?.score == null ? 'neutral' : fb.score >= 0.7 ? 'ok' : fb.score >= 0.45 ? 'warn' : 'bad';
+  return (
+    <div className={`trainer ${embedded ? 'embedded' : ''}`}>
+      <div className="task-bar">
+        <div className="route-ends">
+          <div>
+            <span className="dot" style={{ background: '#2f9e44' }} /> <strong data-testid="route-start">{task.start.label}</strong>
+          </div>
+          <div>
+            <span className="dot" style={{ background: '#e03131' }} /> <strong data-testid="route-target">{task.target.label}</strong>
+          </div>
+          {info}
+          {finding ? (
+            <div className="task-hint strong-hint" data-testid="find-hint">
+              Wo liegt das Ziel? Tippe es zuerst auf der Karte an – danach zeichnest du die Route.
+            </div>
+          ) : found ? (
+            <div className={`small tone-text-${found.score >= 0.75 ? 'ok' : found.score >= 0.4 ? 'warn' : 'bad'}`} data-testid="find-result">
+              Ziel gesucht: {found.dist < 60 ? 'gefunden' : `${formatDistance(found.dist)} daneben`} · jetzt die Route planen
+            </div>
+          ) : (
+            <div className="muted small">Luftlinie {formatDistance(task.straight)} · Plane die Route ohne Navigation.</div>
+          )}
+        </div>
+        {!fb && !finding && (
+          <div className="route-tools">
+            <Segmented<InputMode>
+              small
+              ariaLabel="Eingabeart"
+              value={input}
+              onChange={(m) => {
+                setInput(m);
+                setDrawing(m === 'draw');
+              }}
+              options={[
+                { value: 'draw', label: 'Zeichnen' },
+                { value: 'segments', label: 'Abschnitte' },
+                { value: 'via', label: 'Zwischenpunkte' },
+              ]}
+            />
+          </div>
+        )}
+      </div>
+      <MapView ds={ds} onReady={setHandle} onClick={onClick} drawMode={!fb && !finding && input === 'draw' && drawing} onStroke={onStroke} allowRotate={orient.allowRotate} className="trainer-map">
+        <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable headingLabel={heading != null ? (headingLabel ?? 'Fahrtrichtung') : 'Ziel oben'} onRotate={orient.rotate} />
+      </MapView>
+      {!fb && !finding && (
+        <div className="action-bar">
+          {input === 'draw' && (
+            <button type="button" className={`btn mode-toggle ${drawing ? 'drawing' : ''}`} onClick={() => setDrawing((d) => !d)} aria-pressed={drawing} data-testid="draw-toggle">
+              {drawing ? '✏️ Zeichnen aktiv' : '✋ Karte bewegen'}
+            </button>
+          )}
+          {input === 'segments' && <span className="muted small">Tippe Straßenabschnitte an ({selected.length})</span>}
+          {input === 'via' && <span className="muted small">Tippe Zwischenpunkte ({via.length})</span>}
+          {hint && input !== 'draw' && (
+            <span className="small tone-text-warn" role="status">
+              {hint}
+            </span>
+          )}
+          <button type="button" className="btn" onClick={undo} disabled={!hasInput}>
+            ↶
+          </button>
+          <button type="button" className="btn" onClick={clearAll} disabled={!hasInput}>
+            Löschen
+          </button>
+          <button type="button" className="btn primary" onClick={submit} disabled={!hasInput || busy} data-testid="route-submit">
+            {busy ? 'Prüfe …' : 'Einreichen'}
+          </button>
+        </div>
+      )}
+      {fb && (
+        <div className={`sheet tone-${scoreTone}`} data-testid="route-feedback">
+          <div className="sheet-head">
+            <strong>{fb.verdict}</strong>
+            {fb.score !== null && <span>{Math.round(fb.score * 100)} %</span>}
+          </div>
+          <ul className="feedback-list">
+            <li>
+              <span className="swatch" style={{ background: '#e8590c' }} /> Deine Route: {formatDistance(fb.user.len)}, ca. {formatDuration(fb.user.time)}
+              {fb.reachedStart && fb.reachedTarget && fb.connected && Number.isFinite(fb.ratioLen) && (
+                <span className="muted"> ({fb.ratioLen <= 1.01 ? 'so kurz wie die kürzeste' : `${Math.round((fb.ratioLen - 1) * 100)} % länger als die kürzeste`})</span>
+              )}
+            </li>
+            {fb.references.map((r, i) => (
+              <li key={i}>
+                <span className="swatch" style={{ background: REF_COLORS[i] }} /> {r.label}: {formatDistance(r.len)}, ca. {formatDuration(r.time)}
+                <div className="muted small">{describeRoute(ds, r.steps).filter((x) => x.len > 60).map((x) => x.name).slice(0, 6).join(' → ')}</div>
+              </li>
+            ))}
+            {fb.notes.map((n, i) => (
+              <li key={`n${i}`} className="note">
+                {n}
+              </li>
+            ))}
+            {fb.score !== null && (
+              <li className="muted small">
+                Übereinstimmung mit einer plausiblen Route: {Math.round(fb.bestOverlap * 100)} % der Abschnitte · {Math.round(fb.corridorShare * 100)} % verlaufen höchstens 150 m neben einer plausiblen Route
+              </li>
+            )}
+          </ul>
+          <div className="row">
+            <button type="button" className="btn" onClick={retry}>
+              Nochmal
+            </button>
+            {onNewTask && (
+              <button type="button" className="btn" onClick={onNewTask}>
+                Neue Aufgabe
+              </button>
+            )}
+            {onDone && (
+              <button type="button" className="btn primary" onClick={() => onDone(fb)} data-testid="route-done">
+                Weiter
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
