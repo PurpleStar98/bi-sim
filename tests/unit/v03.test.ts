@@ -196,3 +196,27 @@ describe('Eigener Startpunkt', () => {
     expect(tr.start.point).toEqual(ds.nodes[node]);
   });
 });
+
+describe('Simulation mit Foto: Fahrtrichtung passend zur Fahrbahn', () => {
+  it('legt den Start nie entgegen einer Einbahn-/Richtungsfahrbahn', async () => {
+    const { startFromImage } = await import('../../src/modules/SimulationRunner');
+    const { canTraverse } = await import('../../src/routing/graph');
+    const { headingOnEdge } = await import('../../src/tasks/routeTasks');
+    const { angleDiff, pointAlong } = await import('../../src/geo/geo');
+    const det = ds.byStreetName.get('Detmolder Straße')!.flatMap((s) => s.e).map((i) => ds.edges[i]).filter((e) => e.flags & 2 && e.cls !== 'service' && e.len > 80);
+    expect(det.length).toBeGreaterThan(5);
+    let checked = 0;
+    for (const e of det.slice(0, 20)) {
+      // Foto mitten auf der Fahrbahn, aber in die (dort verbotene) Gegenrichtung
+      const p = pointAlong(e.coords, e.len / 2);
+      const heading = (headingOnEdge(e, e.len / 2, true) + 180) % 360;
+      const st = startFromImage(ds, { id: 'x', url: '', point: p, heading, headingReliable: true, attribution: '', link: '' }, null);
+      if (!st) continue;
+      checked++;
+      expect(canTraverse(st.edge, st.forward, 'car-time')).toBe(true);
+      expect(angleDiff(st.heading, heading)).toBeLessThanOrEqual(1);
+      expect(st.edge.id).not.toBe(e.id);
+    }
+    expect(checked).toBeGreaterThan(3);
+  });
+});

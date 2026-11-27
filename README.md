@@ -1,6 +1,6 @@
 # BI-SIM – Bielefeld Orientation Simulator
 
-**Version 0.3.1** – neu: eigene Startpunkte (Routen und Strecken ab einem festen Ausgangsort). Version 0.3: Ortskenntnis-Karte (Heatmap) mit Kompetenzen, adaptives Tagestraining mit Begründungen, Fokus-Training, 7 Simulationsstufen (inkl. Streckenverfolgung und Route im Kopf), neue Aufgaben zum Netzverständnis, Routenvergleich, Kompetenzprofil. Details: [docs/ENTWICKLUNG-v0.3.md](docs/ENTWICKLUNG-v0.3.md).
+**Version 0.3.2** – neu: Rückgängig mit kurzer Bedenkzeit statt Doppelbestätigung, Beschriftung sicher bekannter Straßen, Luftbild überall wählbar, Zeichnen mit einem Finger (zwei Finger bewegen die Karte) und Live-Erkennung, Zwischenpunkte ohne Lösungsvorschau, markierte Schnittpunkte, gleichnamige Straßen auffindbar, Ortskenntnis-Karte auf der Startseite, Fotos passend zur Fahrtrichtung. Version 0.3.1: eigene Startpunkte. Version 0.3: Ortskenntnis-Karte (Heatmap) mit Kompetenzen, adaptives Tagestraining mit Begründungen, Fokus-Training, 7 Simulationsstufen (inkl. Streckenverfolgung und Route im Kopf), neue Aufgaben zum Netzverständnis, Routenvergleich, Kompetenzprofil. Details: [docs/ENTWICKLUNG-v0.3.md](docs/ENTWICKLUNG-v0.3.md).
 
 BI-SIM ist ein persönliches Trainingsprogramm, mit dem du Bielefeld so kennenlernst, dass du Straßen, Kreuzungen, Stadtbezirke und Routen zunehmend ohne Navigation einordnen kannst. Es läuft als **Web-App im Browser** und lässt sich auf Android wie eine normale App installieren (Progressive Web App, „PWA“). Es gibt **kein Konto, keinen Server und keine Kosten**.
 

@@ -12,6 +12,8 @@ import { errorTypeFor, scoreMulti, TASK_LABEL, type NetworkTask } from '../tasks
 import { useSettings } from '../settings/settings';
 import { OrientationBar } from '../components/ui';
 import { NameInput } from '../components/NameInput';
+import { UndoBar, useDelayedCommit } from '../components/UndoBar';
+import { useKnownLabels } from '../map/useKnownLabels';
 
 interface Props {
   ds: Dataset;
@@ -29,15 +31,20 @@ interface Result {
 }
 
 export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const [idx, setIdx] = useState(0);
   const [handle, setHandle] = useState<MapHandle | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [inputs, setInputs] = useState<string[]>([]);
   const [multi, setMulti] = useState<Set<number>>(new Set());
+  const [pendingChoice, setPendingChoice] = useState<number | null>(null);
+  const pendingCtl = useDelayedCommit();
   const task = tasks[idx];
+  // bekannte Straßen beschriften – außer den Straßen, um die es in der Aufgabe geht
+  const exclude = useMemo(() => new Set(task ? [...task.revealStreets, ...task.focusStreets, ...(task.subject ?? []), ...('options' in task ? task.options.flatMap((o) => o.streets ?? []) : [])] : []), [task]);
+  const labels = useKnownLabels(ds, exclude);
   // Luftbild standardmäßig bei Aufgaben an einer Kreuzung
-  const [imagery, setImagery] = useState(settings.imagery && !!task?.focusPoint);
+  const [imagery, setImagery] = useState(settings.imagery);
   const results = useRef<RunSummary['results']>([]);
   const t0 = useRef(performance.now());
   const session = useSessionLog('kreuzung');
@@ -47,7 +54,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
   // Eingaben nur bei neuer Aufgabe zurücksetzen (nicht, wenn die Karte nachträglich fertig lädt)
   useEffect(() => {
     if (!task) return;
-    setImagery(settings.imagery && !!task.focusPoint);
+    setImagery(settings.imagery);
     setInputs(task.mode === 'name' ? task.names.map(() => '') : []);
     setMulti(new Set());
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -92,6 +99,10 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
         casing: true,
       }));
       handle.setLines('reveal', lines);
+      // Schnittpunkte der gezeigten Straßen deutlich markieren
+      const set = new Set(streets);
+      const cross = ds.intersections.filter((it) => it.s.filter((x) => set.has(x)).length >= 2).slice(0, 60);
+      handle.setPoints('cross', cross.map((it) => ({ p: ds.nodes[it.n], color: '#ffd43b', radius: 8, stroke: '#1b1f24' })));
       // Beschriftung nahe der Kreuzung (bei Kreuzungsaufgaben) bzw. am Straßenmittelpunkt
       const labelPoint = (i: number): LngLat => {
         if (task.focusPoint) {
@@ -130,7 +141,18 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
     if (!task || task.mode !== 'tap' || result) return;
     const d = Math.min(...task.targets.map((t) => haversine(t, p)));
     const tol = Math.max(40, Math.min(90, mpp * 12));
-    answer({ score: scoreFromDistance(d, tol), dist: d }, p);
+    handle?.setPoints('tap-pending', [{ p, color: '#fd7e14', radius: 9 }]);
+    pendingCtl.schedule('Stelle markiert', () => {
+      handle?.clear('tap-pending');
+      answer({ score: scoreFromDistance(d, tol), dist: d }, p);
+    }, () => handle?.clear('tap-pending'));
+  };
+  const chooseOption = (i: number, score: number) => {
+    setPendingChoice(i);
+    pendingCtl.schedule('Antwort gewählt', () => {
+      setPendingChoice(null);
+      answer({ score, chosen: i });
+    }, () => setPendingChoice(null));
   };
 
   const submitNames = () => {
@@ -164,13 +186,15 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
         </div>
         {task.hint && !result && <div className="task-hint">{task.hint}</div>}
       </div>
-      <MapView ds={ds} onReady={setHandle} onClick={onTap} allowRotate={orient.allowRotate} className="trainer-map" imagery={imagery} showDistricts={!imagery}>
-        <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable={false} onRotate={orient.rotate} imagery={imagery} onImagery={setImagery} />
+      <MapView ds={ds} onReady={setHandle} onClick={onTap} allowRotate={orient.allowRotate} className="trainer-map" imagery={imagery} showDistricts={!imagery} streetLabels={result ? undefined : labels}>
+        <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable={false} onRotate={orient.rotate} imagery={imagery} onImagery={(v) => { setImagery(v); update({ imagery: v }); }} />
       </MapView>
+      {!result && task.mode === 'tap' && <UndoBar ctl={pendingCtl} />}
       {task.mode === 'choice' && !result && (
         <div className="choices" role="group" aria-label="Antwortmöglichkeiten">
+          <UndoBar ctl={pendingCtl} inline />
           {task.options.map((o, i) => (
-            <button key={o.label} type="button" className="btn choice" onClick={() => answer({ score: o.correct ? 1 : 0, chosen: i })}>
+            <button key={o.label} type="button" className={`btn choice ${pendingChoice === i ? 'pending' : ''}`} onClick={() => chooseOption(i, o.correct ? 1 : 0)}>
               {o.label}
             </button>
           ))}

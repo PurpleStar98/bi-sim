@@ -11,6 +11,10 @@ import { nearestNode, pathGeometry, routeVia, type Step } from '../routing/graph
 import { matchDrawing } from '../routing/mapMatch';
 import type { RouteTask } from '../tasks/routeTasks';
 import { OrientationBar, Segmented } from '../components/ui';
+import { UndoBar, useDelayedCommit } from '../components/UndoBar';
+import { useSettings } from '../settings/settings';
+import { useKnownLabels } from '../map/useKnownLabels';
+import type { MatchResult } from '../routing/mapMatch';
 import { segmentChain, pathThroughSelection } from '../routing/selection';
 
 type InputMode = 'draw' | 'segments' | 'via';
@@ -47,17 +51,28 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
   const session = useSessionLog('route');
   const dirToTarget = useMemo(() => bearing(task.start.point, task.target.point), [task]);
   const orient = useOrientation(handle, heading ?? dirToTarget, heading != null ? { initial: 'heading' } : {});
+  const pendingCtl = useDelayedCommit();
+  const { settings, update } = useSettings();
+  const [matched, setMatched] = useState<MatchResult | null>(null);
+  // bekannte Straßen beschriften – bei der Zielsuche nicht die Straßen am Ziel
+  const targetStreets = useMemo(() => new Set(ds.intersections.find((i) => i.id === task.target.intersectionId)?.s ?? (task.target.street !== undefined ? [task.target.street] : [])), [ds, task]);
+  const labels = useKnownLabels(ds, finding ? targetStreets : undefined);
 
-  // Aufgabe darstellen
+  // Neue Aufgabe: Eingaben zurücksetzen (nicht erst, wenn die Karte fertig geladen ist –
+  // sonst gingen Eingaben verloren, die schon vor dem „load“-Ereignis gemacht wurden)
   useEffect(() => {
-    if (!handle) return;
-    handle.clear();
     setStrokes([]);
     setSelected([]);
     setVia([]);
     setFb(null);
     setFound(null);
     t0.current = performance.now();
+  }, [task]);
+
+  // Aufgabe auf der Karte darstellen
+  useEffect(() => {
+    if (!handle) return;
+    handle.clear();
     if (locateTarget) {
       // Ziel noch verborgen: Ausschnitt rund um den Start (2,5 km), unabhängig von der Lage des Ziels
       const pr = new LocalProjection(task.start.point[1], task.start.point[0]);
@@ -73,15 +88,25 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
     handle.setLabels('ends', [{ p: task.start.point, text: 'Start', tone: 'ok' }, ...(finding ? [] : [{ p: task.target.point, text: 'Ziel', tone: 'bad' as const }])]);
   }, [handle, task, fb, finding]);
 
-  const viaPath = useMemo(() => (via.length ? routeVia(ds, [task.start.node, ...via, task.target.node], 'car-time') : null), [ds, via, task]);
+  // Live-Vorschau: welche Straßen die App in deiner Zeichnung erkennt (eigene Zeichnung, keine Lösung)
+  useEffect(() => {
+    if (input !== 'draw' || !strokes.length) {
+      setMatched(null);
+      return;
+    }
+    const t = setTimeout(() => setMatched(matchDrawing(ds, strokes.flat(), { radius: Math.max(20, Math.min(70, mppAtDraw.current * 14)) })), 10);
+    return () => clearTimeout(t);
+  }, [ds, strokes, input]);
 
   useEffect(() => {
     if (!handle || fb) return;
-    handle.setLines('strokes', input === 'draw' ? [{ coords: strokes, color: '#e8590c', width: 4 }] : []);
+    handle.setLines('strokes', input === 'draw' ? [{ coords: strokes, color: '#e8590c', width: 3, opacity: matched ? 0.35 : 0.9 }] : []);
+    handle.setLines('snapped', input === 'draw' && matched?.steps.length ? [{ coords: [pathGeometry(ds, matched.steps)], color: '#e8590c', width: 6, casing: true }] : []);
     handle.setLines('selected', input === 'segments' ? [{ coords: selected.map((e) => ds.edges[e].coords), color: '#e8590c', width: 6, casing: true }] : []);
-    handle.setLines('via', input === 'via' && viaPath ? [{ coords: [pathGeometry(ds, viaPath.steps)], color: '#e8590c', width: 5, casing: true }] : []);
-    handle.setPoints('via-pts', input === 'via' ? via.map((n) => ({ p: ds.nodes[n], color: '#fd7e14', radius: 6 })) : []);
-  }, [handle, strokes, selected, via, viaPath, input, ds, fb]);
+    // Zwischenpunkte: nur gerade Verbindungslinien als Reihenfolge – keine berechnete Route (sonst wäre die Lösung sichtbar)
+    handle.setLines('via', input === 'via' && via.length ? [{ coords: [[task.start.point, ...via.map((n) => ds.nodes[n]), task.target.point]], color: '#fd7e14', width: 2, dash: [2, 2] }] : []);
+    handle.setPoints('via-pts', input === 'via' ? via.map((n) => ({ p: ds.nodes[n], color: '#fd7e14', radius: 7 })) : []);
+  }, [handle, strokes, matched, selected, via, input, ds, fb, task]);
 
   const onStroke = useCallback(
     (s: LngLat[]) => {
@@ -111,7 +136,11 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
   const onClick = (p: LngLat, mpp: number) => {
     if (fb) return;
     if (finding) {
-      findTarget(p);
+      handle?.setPoints('find-pending', [{ p, color: '#fd7e14', radius: 9 }]);
+      pendingCtl.schedule('Ziel markiert', () => {
+        handle?.clear('find-pending');
+        findTarget(p);
+      }, () => handle?.clear('find-pending'));
       return;
     }
     if (input === 'segments') {
@@ -147,9 +176,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
     let ctx: { offRoadShare?: number; gaps?: number } = {};
     const extraNotes: string[] = [];
     if (input === 'draw') {
-      const line = strokes.flat();
-      const radius = Math.max(20, Math.min(70, mppAtDraw.current * 14));
-      const m = matchDrawing(ds, line, { radius });
+      const m = matched ?? matchDrawing(ds, strokes.flat(), { radius: Math.max(20, Math.min(70, mppAtDraw.current * 14)) });
       steps = m.steps;
       ctx = { offRoadShare: m.offRoadShare, gaps: m.segments.length > 1 ? m.segments.length - 1 : 0 };
     } else if (input === 'segments') {
@@ -158,7 +185,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
       if (!r.steps.length) extraNotes.push('Die gewählten Abschnitte schließen nicht an den Startpunkt an. Beginne die Auswahl am Start.');
       if (r.unused > 0) extraNotes.push(`${r.unused} gewählte Abschnitt(e) gehören nicht zur durchgehenden Strecke.`);
     } else {
-      steps = viaPath?.steps ?? [];
+      steps = routeVia(ds, [task.start.node, ...via, task.target.node], 'car-time')?.steps ?? [];
       extraNotes.push('Bei Zwischenpunkten wird zwischen den Punkten automatisch der schnellste Weg gewählt – bewertet wird deine Wahl der Zwischenpunkte.');
     }
     const res = evaluateRoute(ds, steps, task.start.node, task.target.node, { ...ctx, startStep: task.startStep });
@@ -182,6 +209,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
       handle.clear('selected');
       handle.clear('via');
       handle.clear('via-pts');
+      handle.clear('snapped');
       handle.clear('find');
       res.references.forEach((r, i) => handle.setLines(`ref${i}`, [{ coords: [pathGeometry(ds, r.steps)], color: REF_COLORS[i], width: 4, opacity: 0.75, dash: i ? [2, 1] : undefined }]));
       handle.setLines('user', [{ coords: [pathGeometry(ds, res.user.steps)], color: '#e8590c', width: 6, casing: true }]);
@@ -242,15 +270,25 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
           </div>
         )}
       </div>
-      <MapView ds={ds} onReady={setHandle} onClick={onClick} drawMode={!fb && !finding && input === 'draw' && drawing} onStroke={onStroke} allowRotate={orient.allowRotate} className="trainer-map">
-        <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable headingLabel={heading != null ? (headingLabel ?? 'Fahrtrichtung') : 'Ziel oben'} onRotate={orient.rotate} />
+      <MapView ds={ds} onReady={setHandle} onClick={onClick} drawMode={!fb && !finding && input === 'draw' && drawing} onStroke={onStroke} allowRotate={orient.allowRotate} className="trainer-map" imagery={settings.imagery} streetLabels={labels}>
+        <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable headingLabel={heading != null ? (headingLabel ?? 'Fahrtrichtung') : 'Ziel oben'} onRotate={orient.rotate} imagery={settings.imagery} onImagery={(v) => update({ imagery: v })} />
       </MapView>
+      {finding && <UndoBar ctl={pendingCtl} />}
       {!fb && !finding && (
         <div className="action-bar">
           {input === 'draw' && (
             <button type="button" className={`btn mode-toggle ${drawing ? 'drawing' : ''}`} onClick={() => setDrawing((d) => !d)} aria-pressed={drawing} data-testid="draw-toggle">
-              {drawing ? '✏️ Zeichnen aktiv' : '✋ Karte bewegen'}
+              {drawing ? '✏️ Zeichnen – 2 Finger bewegen' : '✋ Nur Karte bewegen'}
             </button>
+          )}
+          {input === 'draw' && matched && matched.steps.length > 0 && (
+            <span className="small match-info" data-testid="match-info">
+              Erkannt: {describeRoute(ds, matched.steps).filter((x) => x.len > 40).map((x) => x.name).slice(0, 5).join(' → ') || '–'}
+              {matched.offRoadShare > 0.25 ? ' · Teile liegen neben Straßen' : ''}
+            </span>
+          )}
+          {input === 'draw' && !strokes.length && (
+            <span className="muted small">Mit einem Finger entlang der Straßen ziehen – mehrere Striche sind möglich. {handle && handle.metersPerPixel() > 6 ? 'Tipp: Weiter hineinzoomen, dann wird es genauer.' : ''}</span>
           )}
           {input === 'segments' && <span className="muted small">Tippe Straßenabschnitte an ({selected.length})</span>}
           {input === 'via' && <span className="muted small">Tippe Zwischenpunkte ({via.length})</span>}

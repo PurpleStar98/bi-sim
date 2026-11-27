@@ -8,6 +8,7 @@ import { describeRoute, formatDuration } from '../routing/evaluate';
 import { pathGeometry, plausibleRoutes, type Path } from '../routing/graph';
 import { generateRouteTask, type RouteTask } from '../tasks/routeTasks';
 import { lineLength } from '../geo/geo';
+import { DelayedChoices } from '../components/UndoBar';
 
 const COLORS = ['#1c7ed6', '#7048e8', '#0ca678'];
 const LETTERS = ['A', 'B', 'C'];
@@ -80,15 +81,7 @@ export function RouteCompareRunner({ ds, area, onDone, from }: { ds: Dataset; ar
         </div>
       </div>
       <MapView ds={ds} onReady={setHandle} className="trainer-map" />
-      {!done && (
-        <div className="choices">
-          {data.routes.map((_, i) => (
-            <button key={i} type="button" className="btn choice" style={{ borderColor: COLORS[i] }} onClick={() => setAnswers((a) => (a.kurz === undefined ? { kurz: i } : { ...a, schnell: i }))}>
-              Route {LETTERS[i]}
-            </button>
-          ))}
-        </div>
-      )}
+      {!done && <DelayedChoices key={answers.kurz === undefined ? 'kurz' : 'schnell'} options={data.routes.map((_, i) => `Route ${LETTERS[i]}`)} onPick={(_o, i) => setAnswers((a) => (a.kurz === undefined ? { kurz: i } : { ...a, schnell: i }))} />}
       {done && (
         <div className="sheet" data-testid="compare-feedback">
           <ul className="feedback-list">

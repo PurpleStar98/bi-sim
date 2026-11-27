@@ -29,6 +29,8 @@ export async function fetchOnlineStyle(dark: boolean): Promise<StyleSpecificatio
 export function offlineStyle(dark: boolean): StyleSpecification {
   return {
     version: 8,
+    // Schriften für Straßennamen (werden nach dem ersten Online-Abruf offline zwischengespeichert)
+    glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     sources: {},
     layers: [{ id: 'background', type: 'background', paint: { 'background-color': dark ? '#1b1f24' : '#eef0ec' } }],
   };

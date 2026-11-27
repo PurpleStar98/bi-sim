@@ -348,13 +348,15 @@ test('Simulation Stufe 6: Streckenverfolgung ohne Karte', async ({ page }) => {
   await page.getByTestId('stage-6').click();
   await expect(page.getByTestId('drive-card')).toContainText('Start:');
   await expect(page.getByTestId('map')).toHaveCount(0);
-  for (let i = 0; i < 25; i++) {
+  for (let i = 0; i < 60; i++) {
     if (await page.getByTestId('drive-next').isVisible()) await page.getByTestId('drive-next').click();
     else if (await page.getByTestId('stage-input').isVisible()) {
       await page.getByTestId('stage-input').fill('Weiß ich nicht');
       await page.getByTestId('stage-submit').click();
-    } else if (await page.getByRole('button', { name: 'Norden', exact: true }).isVisible()) await page.getByRole('button', { name: 'Norden', exact: true }).click();
+    } else if (await page.getByTestId('undo-now').isVisible()) await page.getByTestId('undo-now').click();
+    else if (await page.getByRole('button', { name: 'Norden', exact: true }).isVisible()) await page.getByRole('button', { name: 'Norden', exact: true }).click();
     else if (await page.getByTestId('stage-next').isVisible()) await page.getByTestId('stage-next').click();
+    else await page.waitForTimeout(200);
     if (await page.getByTestId('map').isVisible()) break;
   }
   await expect(page.getByTestId('stage-question')).toContainText('Wo bist du jetzt?');
@@ -369,7 +371,10 @@ test('Routen: Vergleich, Bezirk → Bezirk und Planung im Kopf', async ({ page }
   await page.getByTestId('route-start-btn').click();
   await expect(page.getByTestId('compare-question')).toContainText('kürzesten');
   await page.locator('.choices .choice').first().click();
+  await page.getByTestId('undo-now').click();
+  await expect(page.getByTestId('compare-question')).toContainText('schnellsten');
   await page.locator('.choices .choice').first().click();
+  await page.getByTestId('undo-now').click();
   await expect(page.getByTestId('compare-feedback')).toContainText('Kürzeste: Route');
   await page.getByTestId('compare-done').click();
   await page.getByRole('radio', { name: 'Bezirk → Bezirk' }).click();
@@ -409,4 +414,61 @@ test('Eigener Startpunkt: festlegen und Route von dort', async ({ page }) => {
   await expect(page.getByTestId('start-select').locator('option:checked')).toHaveText('Von Startpunkt: Basis');
   await page.getByTestId('route-start-btn').click();
   await expect(page.getByTestId('route-start')).toHaveText('Basis');
+});
+
+test('Rückgängig: Antwort zurücknehmen und andere wählen', async ({ page }) => {
+  await page.goto('/#/kreuzung');
+  await onlyTypes(page, ['Welche Straße kreuzt?', 'Lage zueinander']);
+  await page.getByTestId('net-start').click();
+  await page.locator('.choices .choice').first().click();
+  await expect(page.getByTestId('undo-bar')).toBeVisible();
+  await page.getByTestId('undo').click();
+  await expect(page.getByTestId('undo-bar')).toHaveCount(0);
+  await expect(page.getByTestId('net-feedback')).toHaveCount(0);
+  await page.locator('.choices .choice').nth(1).click();
+  await expect(page.locator('.choices .choice').nth(1)).toHaveClass(/pending/);
+  await expect(page.getByTestId('net-feedback')).toBeVisible({ timeout: 6000 });
+});
+
+test('Quiz: Tipp mit Bedenkzeit, Rückgängig entfernt den Tipp', async ({ page }) => {
+  await page.goto('/#/quiz');
+  await page.getByTestId('quiz-start').click();
+  await waitMap(page);
+  const b = await mapBox(page);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await expect(page.getByTestId('undo-bar')).toBeVisible();
+  await page.getByTestId('undo').click();
+  await page.waitForTimeout(3000);
+  await expect(page.getByTestId('quiz-feedback')).toHaveCount(0);
+  await page.mouse.click(b.x + b.width / 3, b.y + b.height / 3);
+  await page.getByTestId('undo-now').click();
+  await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+});
+
+test('Zwischenpunkte verraten keine Route; Zeichnung wird live erkannt', async ({ page }) => {
+  await page.goto('/#/route');
+  await page.getByTestId('route-start-btn').click();
+  await waitMap(page);
+  const b = await mapBox(page);
+  // Zeichnen: Live-Erkennung
+  await page.mouse.move(b.x + b.width * 0.3, b.y + b.height * 0.45);
+  await page.mouse.down();
+  for (let i = 1; i <= 20; i++) await page.mouse.move(b.x + b.width * (0.3 + i * 0.02), b.y + b.height * 0.45);
+  await page.mouse.up();
+  await expect(page.getByTestId('match-info')).toContainText('Erkannt:');
+  // Zwischenpunkte: nur Punkte + gerade Verbindung
+  await page.getByRole('radio', { name: 'Zwischenpunkte' }).click();
+  for (const [fx, fy] of [[0.5, 0.5], [0.4, 0.45], [0.6, 0.4], [0.45, 0.6], [0.55, 0.3], [0.35, 0.35], [0.65, 0.55], [0.3, 0.6], [0.7, 0.3], [0.5, 0.25]]) {
+    await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy);
+    if (await page.getByText(/Tippe Zwischenpunkte \(1\)/).isVisible()) break;
+  }
+  await expect(page.getByText(/Tippe Zwischenpunkte \(1\)/)).toBeVisible();
+  // Vor dem Einreichen gibt es keine berechnete Route (nur Punkte); Bewertung erst nach „Einreichen“
+  await expect(page.getByTestId('route-feedback')).toHaveCount(0);
+});
+
+test('Startseite zeigt die Ortskenntnis-Karte', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('heat-preview')).toContainText('Deine Ortskenntnis');
+  await expect(page.getByTestId('heat-preview')).toContainText('Untrainiert');
 });

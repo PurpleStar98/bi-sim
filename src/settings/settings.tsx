@@ -19,6 +19,8 @@ export interface Settings {
   photoSource: 'auto' | 'mapillary' | 'panoramax' | 'none';
   startPointId: string; // '' = zufälliger Start
   dailyFromStart: boolean; // Routen im Tagestraining ab eigenem Startpunkt
+  undoDelay: number; // Bedenkzeit vor der Auswertung in ms (0 = aus)
+  labelKnown: boolean; // gefestigte Straßen auf Trainingskarten beschriften
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -38,6 +40,8 @@ export const DEFAULT_SETTINGS: Settings = {
   photoSource: 'auto',
   startPointId: '',
   dailyFromStart: false,
+  undoDelay: 2500,
+  labelKnown: true,
 };
 
 interface Ctx {

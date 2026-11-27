@@ -6,10 +6,11 @@ import { useDataset } from '../data/useDataset';
 import { resolveArea, useAreas, type TrainingArea } from '../data/areas';
 import { formatDistance, type LngLat } from '../geo/geo';
 import { ERROR_LABEL } from '../learning/quiz';
-import { MapView, type LineOverlay, type MapHandle } from '../map/MapView';
+import { MapView, type MapHandle } from '../map/MapView';
 import { useSettings } from '../settings/settings';
 import { DIMENSIONS, LEVEL_COLOR, LEVEL_LABEL, MODE_LABEL, streetEstimate, topErrors, type Estimate, type Level, type Mode, type StreetKnowledge } from '../stats/knowledge';
 import { useKnowledge } from '../stats/useKnowledge';
+import { heatOverlays } from '../stats/heatLines';
 import { AreaSelect } from '../components/AreaSelect';
 import { ErrorBox, Loading, pct } from '../components/ui';
 
@@ -98,20 +99,7 @@ function Heatmap({ ds }: { ds: Dataset }) {
   // Karte einfärben: je Stufe eine Ebene; wenige Daten = gestrichelt/blasser
   useEffect(() => {
     if (!handle || !rows) return;
-    const groups = new Map<string, LngLat[][]>();
-    for (const r of visible) {
-      const low = r.est.quality === 'gering';
-      const key = `${r.est.level}|${low ? 1 : 0}`;
-      const g = groups.get(key) ?? [];
-      for (const i of r.s.e) g.push(ds.edges[i].coords);
-      groups.set(key, g);
-    }
-    for (const lv of LEVELS)
-      for (const low of [0, 1]) {
-        const coords = groups.get(`${lv}|${low}`) ?? [];
-        const ov: LineOverlay[] = coords.length ? [{ coords, color: LEVEL_COLOR[lv], width: lv === 'none' ? 2 : 3.5, opacity: lv === 'none' ? 0.55 : low ? 0.6 : 0.95, dash: low ? [1.5, 1] : undefined }] : [];
-        handle.setLines(`heat-${lv}-${low}`, ov);
-      }
+    for (const [id, ov] of heatOverlays(ds, visible)) handle.setLines(id, ov);
   }, [handle, visible, rows, ds]);
 
   useEffect(() => {

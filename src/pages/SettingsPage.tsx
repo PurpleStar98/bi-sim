@@ -83,14 +83,25 @@ export function SettingsPage() {
           <span>Standard-Kartenausrichtung</span>
           <Segmented ariaLabel="Ausrichtung" value={settings.orientation} onChange={(v) => update({ orientation: v })} options={[{ value: 'north', label: 'Norden oben' }, { value: 'heading', label: 'Richtung oben' }, { value: 'manual', label: 'Manuell' }]} />
         </div>
+        <div className="field">
+          <span>Standard-Ansicht der Trainingskarten</span>
+          <Segmented ariaLabel="Kartenansicht" value={settings.imagery ? 'luft' : 'karte'} onChange={(v) => update({ imagery: v === 'luft' })} options={[{ value: 'luft', label: 'Luftbild' }, { value: 'karte', label: 'Karte' }]} />
+          <p className="muted small">Gilt für Quiz, Kreuzungen, Routen und Simulation. Auf jeder Karte oben links umschaltbar – die letzte Wahl wird gemerkt. Luftbilder: Geobasis NRW, benötigen Internet.</p>
+        </div>
         <label className="check">
-          <input type="checkbox" checked={settings.imagery} onChange={(e) => update({ imagery: e.target.checked })} /> Luftbild bei Simulation und Kreuzungsaufgaben (NRW-Orthofotos, umschaltbar)
+          <input type="checkbox" checked={settings.labelKnown} onChange={(e) => update({ labelKnown: e.target.checked })} /> Straßen, deren Lage ich sicher kenne (Straßenerkennung „gefestigt“), auf den Karten beschriften
         </label>
+        <p className="muted small">Die Beschriftung verschwindet automatisch, wenn eine Straße den Status verliert. Straßen, nach denen gerade gefragt wird, werden nie beschriftet.</p>
         <label className="check">
           <input type="checkbox" checked={settings.showDistrictBorders} onChange={(e) => update({ showDistrictBorders: e.target.checked })} /> Stadtbezirksgrenzen auf der Karte zeigen
         </label>
       </Card>
       <Card title="Training">
+        <div className="field">
+          <span>Bedenkzeit vor der Auswertung (Rückgängig)</span>
+          <Segmented ariaLabel="Bedenkzeit" value={String(settings.undoDelay)} onChange={(v) => update({ undoDelay: Number(v) })} options={[{ value: '0', label: 'aus' }, { value: '1500', label: '1,5 s' }, { value: '2500', label: '2,5 s' }, { value: '4000', label: '4 s' }]} />
+          <p className="muted small">Nach dem Antippen einer Antwort oder Kartenstelle bleibt kurz Zeit für „Rückgängig“ oder eine andere Wahl. Die Antwortzeit wird ab dem Antippen gemessen.</p>
+        </div>
         <label className="field">
           <span>Dauer des Tagestrainings</span>
           <select value={settings.dailyMinutes} onChange={(e) => update({ dailyMinutes: Number(e.target.value) })}>

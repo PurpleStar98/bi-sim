@@ -21,6 +21,7 @@ import { generateRouteTask, nextCrossing, type RouteTask, type SimStart } from '
 import { generateTrack, maneuverText, startText, fmtDist, type Track } from '../tasks/track';
 import { NameInput } from '../components/NameInput';
 import { OrientationBar } from '../components/ui';
+import { DelayedChoices, UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { findSimStart, frHint, type SimHistoryEntry } from './SimulationRunner';
 import { MentalRouteRunner } from './MentalRouteRunner';
 import { simStartAt } from '../data/startPoints';
@@ -60,16 +61,7 @@ export function SimStageRunner(p: Props) {
 
 function StreetAnswer({ help, correct, options, names, onAnswer, label }: { help: Help; correct: string[]; options: string[]; names: string[]; onAnswer: (ok: boolean, given: string) => void; label?: string }) {
   const [v, setV] = useState('');
-  if (help === 'auswahl')
-    return (
-      <div className="choices" role="group" aria-label={label ?? 'Antwort'}>
-        {options.map((o) => (
-          <button key={o} type="button" className="btn choice" onClick={() => onAnswer(correct.includes(o), o)}>
-            {o}
-          </button>
-        ))}
-      </div>
-    );
+  if (help === 'auswahl') return <DelayedChoices options={options} label={label} onPick={(o) => onAnswer(correct.includes(o), o)} />;
   return (
     <form
       className="sheet name-form"
@@ -93,14 +85,8 @@ function StreetAnswer({ help, correct, options, names, onAnswer, label }: { help
 
 function CompassAnswer({ onAnswer }: { onAnswer: (deg: number) => void }) {
   return (
-    <div className="sheet">
-      <div className="compass-grid">
-        {COMPASS.map((c, i) => (
-          <button key={c} type="button" className="btn choice" onClick={() => onAnswer(i * 45)}>
-            {c}
-          </button>
-        ))}
-      </div>
+    <div className="sheet compass-sheet">
+      <DelayedChoices className="compass-grid" label="Himmelsrichtung" options={COMPASS} onPick={(_c, i) => onAnswer(i * 45)} />
     </div>
   );
 }
@@ -147,6 +133,7 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
   const errors = useRef<string[]>([]);
   const t0 = useRef(0);
   const session = useSessionLog('simulation');
+  const tapCtl = useDelayedCommit();
   const orient = useOrientation(handle, start?.heading ?? null, { initial: 'heading' });
 
   useEffect(() => {
@@ -294,13 +281,16 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
         showDistricts={q?.kind === 'tap'}
         onClick={(pt) => {
           if (q?.kind !== 'tap' || fb) return;
-          const d = haversine(pt, start.point);
-          handle?.setPoints('tap', [
-            { p: pt, color: '#e8590c', radius: 7 },
-            { p: start.point, color: '#2f9e44', radius: 9 },
-          ]);
-          handle?.fit([pt, start.point], { padding: 50, maxZoom: 15, bearing: 0, sheet: true });
-          answer(q.key, scoreFromDistance(d, 150), `${formatDistance(d)} vom tatsächlichen Standort (${start.street.name}).`, q.error);
+          handle?.setPoints('tap', [{ p: pt, color: '#fd7e14', radius: 9 }]);
+          tapCtl.schedule('Position markiert', () => {
+            const d = haversine(pt, start.point);
+            handle?.setPoints('tap', [
+              { p: pt, color: '#e8590c', radius: 7 },
+              { p: start.point, color: '#2f9e44', radius: 9 },
+            ]);
+            handle?.fit([pt, start.point], { padding: 50, maxZoom: 15, bearing: 0, sheet: true });
+            answer(q.key, scoreFromDistance(d, 150), `${formatDistance(d)} vom tatsächlichen Standort (${start.street.name}).`, q.error);
+          }, () => handle?.clear('tap'));
         }}
       >
         {q?.kind !== 'tap' && stage !== 2 && <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable headingLabel="Fahrtrichtung" onRotate={orient.rotate} imagery={imagery} onImagery={setImagery} />}
@@ -312,18 +302,13 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
           </div>
         )}
       </MapView>
+      {!fb && q?.kind === 'tap' && <UndoBar ctl={tapCtl} />}
       {!fb && q?.kind === 'street' && (
         <StreetAnswer help={q.help ?? 'auswahl'} correct={q.correct!} options={q.options!} names={names} onAnswer={(ok, given) => answer(q.key, ok ? 1 : 0, ok ? `Richtig: ${q.correct![0]}.` : `${given ? `„${given}“ ist falsch. ` : ''}Richtig: ${q.correct!.join(' / ')}.`, q.error)} />
       )}
       {!fb && q?.kind === 'compass' && <CompassAnswer onAnswer={(deg) => answer(q.key, compassScore(deg, q.truthDeg!), `Du fährst Richtung ${compassName(q.truthDeg!)} (${Math.round(q.truthDeg!)}°).`, q.error)} />}
       {!fb && (q?.kind === 'district' || q?.kind === 'choice') && (
-        <div className="choices">
-          {q.options!.map((o) => (
-            <button key={o} type="button" className="btn choice" onClick={() => answer(q.key, q.correct!.includes(o) ? 1 : 0, `Richtig: ${q.correct![0]}.`, q.error)}>
-              {o}
-            </button>
-          ))}
-        </div>
+        <DelayedChoices options={q.options!} onPick={(o) => answer(q.key, q.correct!.includes(o) ? 1 : 0, `Richtig: ${q.correct![0]}.`, q.error)} />
       )}
       {fb && (
         <div className={`sheet tone-${fb.ok ? 'ok' : 'bad'}`} data-testid="stage-feedback">
@@ -367,6 +352,7 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
   const errors = useRef<string[]>([]);
   const t0 = useRef(0);
   const session = useSessionLog('simulation');
+  const tapCtl = useDelayedCommit();
   const withNames = variant === 'described';
   const nMan = variant === 'described' ? 3 : variant === 'follow' ? 5 : 8;
 
@@ -489,20 +475,24 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
             showDistricts
             onClick={(pt) => {
               if (revealed) return;
-              const d = haversine(pt, track.endPoint);
-              const geom: LngLat[] = [track.start.point, ...pathGeometry(ds, track.steps)];
-              handle?.setLines('track', [{ coords: [geom], color: '#e8590c', width: 5, casing: true }]);
-              handle?.setPoints('end', [
-                { p: track.start.point, color: '#2f9e44', radius: 8 },
-                { p: track.endPoint, color: '#e03131', radius: 9 },
-                { p: pt, color: '#fd7e14', radius: 7 },
-              ]);
-              handle?.setLabels('streets', track.streetsVisited.slice(0, 10).map((i) => ({ p: ds.streets[i].c, text: ds.streets[i].name, tone: 'info' as const })));
-              handle?.fit([...geom, pt], { padding: 40, maxZoom: 16, sheet: true });
-              setRevealed(true);
-              answer('position', scoreFromDistance(d, 120), `Dein Tipp liegt ${formatDistance(d)} vom Endpunkt entfernt (${track.endStreet}).`, 'position-falsch');
+              handle?.setPoints('end', [{ p: pt, color: '#fd7e14', radius: 9 }]);
+              tapCtl.schedule('Position markiert', () => {
+                const d = haversine(pt, track.endPoint);
+                const geom: LngLat[] = [track.start.point, ...pathGeometry(ds, track.steps)];
+                handle?.setLines('track', [{ coords: [geom], color: '#e8590c', width: 5, casing: true }]);
+                handle?.setPoints('end', [
+                  { p: track.start.point, color: '#2f9e44', radius: 8 },
+                  { p: track.endPoint, color: '#e03131', radius: 9 },
+                  { p: pt, color: '#fd7e14', radius: 7 },
+                ]);
+                handle?.setLabels('streets', track.streetsVisited.slice(0, 10).map((i) => ({ p: ds.streets[i].c, text: ds.streets[i].name, tone: 'info' as const })));
+                handle?.fit([...geom, pt], { padding: 40, maxZoom: 16, sheet: true });
+                setRevealed(true);
+                answer('position', scoreFromDistance(d, 120), `Dein Tipp liegt ${formatDistance(d)} vom Endpunkt entfernt (${track.endStreet}).`, 'position-falsch');
+              }, () => handle?.clear('end'));
             }}
           />
+          {!revealed && <UndoBar ctl={tapCtl} />}
           {fb && (
             <div className={`sheet tone-${fb.ok ? 'ok' : 'bad'}`} data-testid="stage-feedback">
               <p>{fb.text}</p>

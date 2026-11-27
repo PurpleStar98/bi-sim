@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset } from '../data/dataset';
 import { FLAG_CAR, FLAG_MAIN } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
-import { angleDiff, bearing, compassName, formatDistance, haversine, nearestOnLine, type LngLat } from '../geo/geo';
+import { angleDiff, bearing, compassName, formatDistance, haversine, type LngLat } from '../geo/geo';
+import { canTraverse } from '../routing/graph';
 import { scoreFromDistance, shuffle } from '../learning/quiz';
 import { recordAnswer } from '../learning/service';
 import { useSessionLog } from '../learning/session';
@@ -13,6 +14,7 @@ import { createProvider, PanoramaxProvider, type StreetImage } from '../streetvi
 import { useSettings } from '../settings/settings';
 import { generateRouteTask, headingOnEdge, nextCrossing, pickSimStart, type RouteTask, type SimStart } from '../tasks/routeTasks';
 import { OrientationBar } from '../components/ui';
+import { DelayedChoices, UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { RouteRunner } from './RouteRunner';
 import type { RouteFeedback } from '../routing/evaluate';
 
@@ -46,24 +48,37 @@ export function frHint(point: LngLat, heading: number): string {
 }
 
 /** Startpunkt mit Straßenfoto wählen; Fotos werden auf die nächste befahrbare Straße bezogen */
-function startFromImage(ds: Dataset, img: StreetImage, area: AreaFilter | null | undefined): SimStart | null {
-  const near = ds.edgesNear(img.point, 25, (e) => e.street >= 0 && (e.flags & FLAG_CAR) !== 0 && (e.flags & FLAG_MAIN) !== 0 && e.cls !== 'service' && (!area || area.hasEdge(e)))[0];
-  if (!near) return null;
-  const e = near.edge;
-  const n = nearestOnLine(img.point, e.coords);
-  const hFwd = headingOnEdge(e, n.along, true);
-  const forward = img.heading === null ? true : Math.abs(((img.heading - hFwd + 540) % 360) - 180) <= 90;
-  const heading = img.heading ?? headingOnEdge(e, n.along, forward);
-  return { edge: e, point: n.point, heading, forward, street: ds.streets[e.street], aheadNode: forward ? e.to : e.from, headingSource: img.heading !== null ? 'bild' : 'strasse' };
+export function startFromImage(ds: Dataset, img: StreetImage, area: AreaFilter | null | undefined): SimStart | null {
+  // Kandidaten: befahrbare Straßenabschnitte bis 30 m um den Aufnahmeort
+  const near = ds.edgesNear(img.point, 30, (e) => e.street >= 0 && (e.flags & FLAG_CAR) !== 0 && (e.flags & FLAG_MAIN) !== 0 && e.cls !== 'service' && (!area || area.hasEdge(e)));
+  for (const n of near) {
+    const e = n.edge;
+    const hFwd = headingOnEdge(e, n.along, true);
+    let forward: boolean;
+    if (img.heading === null) {
+      forward = canTraverse(e, true, 'car-time');
+    } else {
+      const d = angleDiff(img.heading, hFwd);
+      if (d > 60 && d < 120) continue; // Blick quer zur Straße – passt nicht
+      forward = d <= 90;
+    }
+    // Fahrtrichtung muss erlaubt sein (sonst ist es z. B. die Gegenfahrbahn einer getrennten Fahrbahn)
+    if (!canTraverse(e, forward, 'car-time')) continue;
+    const heading = img.heading ?? headingOnEdge(e, n.along, forward);
+    return { edge: e, point: n.point, heading, forward, street: ds.streets[e.street], aheadNode: forward ? e.to : e.from, headingSource: img.heading !== null ? 'bild' : 'strasse' };
+  }
+  return null;
 }
 
 /** Startpunkt für eine Simulation suchen – bevorzugt mit Straßenfoto, abwechslungsreich (meidet letzte Startorte). */
 export async function findSimStart(
   ds: Dataset,
   area: AreaFilter | null | undefined,
-  settings: { mapillaryToken?: string; photoSource?: 'auto' | 'mapillary' | 'panoramax' | 'none' },
+  settingsIn: { mapillaryToken?: string; photoSource?: 'auto' | 'mapillary' | 'panoramax' | 'none' },
   useStreetView: boolean,
 ): Promise<{ start: SimStart | null; image: StreetImage | null; note: string | null }> {
+  // aktuelle Einstellungen direkt lesen (Token könnte gerade erst eingetragen worden sein)
+  const settings = { ...settingsIn, ...(await kvGet<Partial<typeof settingsIn>>('settings', {})) };
   const hist = await kvGet<SimHistoryEntry[]>('simHistory', []);
   const avoid = hist.slice(-60).map((h) => h.point);
   const usedImages = new Set(hist.map((h) => h.image).filter(Boolean));
@@ -87,15 +102,20 @@ export async function findSimStart(
       }
       if (!img) note = 'Im gewählten Gebiet gibt es bei Panoramax (noch) keine passenden Straßenfotos. Orientierung über das Luftbild. Mit einem Mapillary-Token (Einstellungen) gibt es deutlich mehr Fotos.';
     } else if (provider) {
-      for (let i = 0; i < 6 && !img; i++) {
+      // Mapillary: um mehrere zufällige Orte im Umkreis von 200 m suchen, Start auf den Aufnahmeort legen
+      let tried = 0;
+      for (let i = 0; i < 10 && !img; i++) {
         const s = pickSimStart(ds, { area, avoid });
         if (!s) break;
-        chosen = s;
-        img = await provider.findNear(s.point, 60, s.heading);
-        if (img) chosen = startFromImage(ds, img, area) ?? s;
-        else avoid.push(s.point);
+        tried++;
+        const cand = await provider.findNear(s.point, 200, s.heading);
+        const st = cand ? startFromImage(ds, cand, area) : null;
+        if (cand && st) {
+          img = cand;
+          chosen = st;
+        } else avoid.push(s.point);
       }
-      if (!img) note = 'An den geprüften Orten wurde kein Straßenfoto gefunden – Orientierung über das Luftbild.';
+      if (!img) note = `${provider.name}: an ${tried} geprüften Orten kein passendes Foto (Fahrtrichtung/Straße) gefunden – Orientierung über das Luftbild.`;
     }
   } catch (e) {
     note = `${(e as Error).message} Orientierung über das Luftbild.`;
@@ -118,6 +138,7 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
   const t0 = useRef(0);
   const session = useSessionLog('simulation');
   const orient = useOrientation(handle, start?.heading ?? null, { initial: 'heading' });
+  const tapCtl = useDelayedCommit();
 
   // Startpunkt wählen (bevorzugt mit Straßenfoto)
   useEffect(() => {
@@ -305,27 +326,16 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
           </figcaption>
         </figure>
       )}
-      <MapView ds={ds} onReady={setHandle} onClick={(p) => onLocate(p)} allowRotate={orient.allowRotate} className="trainer-map" showDistricts={phase === 'locate'} imagery={imagery && phase !== 'locate'}>
+      <MapView ds={ds} onReady={setHandle} onClick={(p) => {
+          if (phase !== 'locate' || answered) return;
+          handle?.setPoints('locate', [{ p, color: '#fd7e14', radius: 9 }]);
+          tapCtl.schedule('Position markiert', () => onLocate(p), () => handle?.clear('locate'));
+        }} allowRotate={orient.allowRotate} className="trainer-map" showDistricts={phase === 'locate'} imagery={imagery && phase !== 'locate'}>
         {phase !== 'locate' && <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable headingLabel="Blickrichtung" onRotate={orient.rotate} imagery={imagery} onImagery={setImagery} />}
       </MapView>
-      {!answered && phase === 'where' && (
-        <div className="choices">
-          {nameOptions.map((n) => (
-            <button key={n} type="button" className="btn choice" onClick={() => chooseName(n)}>
-              {n}
-            </button>
-          ))}
-        </div>
-      )}
-      {!answered && phase === 'next' && (
-        <div className="choices">
-          {crossingOptions.map((n) => (
-            <button key={n} type="button" className="btn choice" onClick={() => chooseCrossing(n)}>
-              {n}
-            </button>
-          ))}
-        </div>
-      )}
+      {!answered && phase === 'where' && <DelayedChoices options={nameOptions} onPick={(n) => chooseName(n)} />}
+      {!answered && phase === 'next' && <DelayedChoices options={crossingOptions} onPick={(n) => chooseCrossing(n)} />}
+      {!answered && phase === 'locate' && <UndoBar ctl={tapCtl} />}
       {answered && (
         <div className={`sheet tone-${answered.ok ? 'ok' : 'bad'}`} data-testid="sim-feedback">
           <p>{answered.text}</p>

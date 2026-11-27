@@ -1,22 +1,23 @@
 import { useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
+import { Icon } from './Icon';
 
 const MAIN = [
-  { to: '/', label: 'Start', icon: '⌂' },
-  { to: '/trainieren', label: 'Training', icon: '⌖' },
-  { to: '/uebersicht', label: 'Karte', icon: '▣' },
-  { to: '/simulation', label: 'Simulation', icon: '◎' },
+  { to: '/', label: 'Start', icon: 'home' },
+  { to: '/trainieren', label: 'Training', icon: 'train' },
+  { to: '/uebersicht', label: 'Karte', icon: 'map' },
+  { to: '/simulation', label: 'Simulation', icon: 'sim' },
 ];
 const MORE = [
-  { to: '/quiz', label: 'Straßenquiz', icon: '⌖' },
-  { to: '/kreuzung', label: 'Kreuzungen & Netz', icon: '✚' },
-  { to: '/route', label: 'Routen', icon: '↝' },
-  { to: '/gebiete', label: 'Trainingsgebiete', icon: '⬡' },
-  { to: '/startpunkte', label: 'Startpunkte', icon: '⚑' },
-  { to: '/stadtteile', label: 'Stadtbezirke', icon: '▦' },
-  { to: '/fortschritt', label: 'Fortschritt', icon: '▤' },
-  { to: '/einstellungen', label: 'Einstellungen', icon: '⚙' },
-  { to: '/hilfe', label: 'Hilfe & Daten', icon: '?' },
+  { to: '/quiz', label: 'Straßenquiz', icon: 'quiz' },
+  { to: '/kreuzung', label: 'Kreuzungen & Netz', icon: 'cross' },
+  { to: '/route', label: 'Routen', icon: 'route' },
+  { to: '/gebiete', label: 'Trainingsgebiete', icon: 'area' },
+  { to: '/startpunkte', label: 'Startpunkte', icon: 'flag' },
+  { to: '/stadtteile', label: 'Stadtbezirke', icon: 'districts' },
+  { to: '/fortschritt', label: 'Fortschritt', icon: 'stats' },
+  { to: '/einstellungen', label: 'Einstellungen', icon: 'settings' },
+  { to: '/hilfe', label: 'Hilfe & Daten', icon: 'help' },
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
@@ -32,8 +33,8 @@ export function Layout({ children }: { children: ReactNode }) {
         <nav>
           {[...MAIN, ...MORE].map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === '/'} className="side-link">
-              <span className="nav-icon" aria-hidden="true">
-                {n.icon}
+              <span className="nav-icon">
+                <Icon name={n.icon} size={20} />
               </span>
               {n.label}
             </NavLink>
@@ -45,15 +46,15 @@ export function Layout({ children }: { children: ReactNode }) {
       <nav className="bottom-nav" aria-label="Hauptnavigation">
         {MAIN.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.to === '/'} className="bottom-link" onClick={() => setMoreOpen(false)}>
-            <span className="nav-icon" aria-hidden="true">
-              {n.icon}
+            <span className="nav-icon">
+              <Icon name={n.icon} />
             </span>
             <span>{n.label}</span>
           </NavLink>
         ))}
         <button type="button" className={`bottom-link ${moreActive ? 'active' : ''}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} aria-haspopup="menu">
-          <span className="nav-icon" aria-hidden="true">
-            ☰
+          <span className="nav-icon">
+            <Icon name="more" />
           </span>
           <span>Mehr</span>
         </button>
@@ -64,8 +65,8 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="more-menu" role="menu">
             {MORE.map((n) => (
               <NavLink key={n.to} to={n.to} className="more-link" role="menuitem" onClick={() => setMoreOpen(false)}>
-                <span className="nav-icon" aria-hidden="true">
-                  {n.icon}
+                <span className="nav-icon">
+                  <Icon name={n.icon} size={20} />
                 </span>
                 {n.label}
               </NavLink>

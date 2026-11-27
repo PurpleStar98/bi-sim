@@ -39,8 +39,9 @@ export class MapillaryProvider implements StreetViewProvider {
     const dLon = radiusM / (111320 * Math.cos((point[1] * Math.PI) / 180));
     const dLat = radiusM / 110540;
     const bbox = [point[0] - dLon, point[1] - dLat, point[0] + dLon, point[1] + dLat].map((v) => v.toFixed(6)).join(',');
-    const url = `https://graph.mapillary.com/images?fields=id,thumb_1024_url,computed_compass_angle,compass_angle,computed_geometry,geometry,captured_at&bbox=${bbox}&limit=50`;
-    const r = await this.fetchFn(url, { headers: { Authorization: `OAuth ${this.token.trim()}` } });
+    // Token als Parameter (vermeidet CORS-Vorabprüfungen mancher Browser)
+    const url = `https://graph.mapillary.com/images?access_token=${encodeURIComponent(this.token.trim())}&fields=id,thumb_1024_url,computed_compass_angle,compass_angle,computed_geometry,geometry,captured_at,is_pano&bbox=${bbox}&limit=80`;
+    const r = await this.fetchFn(url);
     if (r.status === 401 || r.status === 403) throw new Error('Der Mapillary-Token wurde abgelehnt. Bitte in den Einstellungen prüfen.');
     if (!r.ok) throw new Error(`Mapillary antwortet mit Fehler ${r.status}.`);
     const j = (await r.json()) as { data?: MapillaryImage[] };

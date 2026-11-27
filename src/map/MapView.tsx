@@ -64,6 +64,8 @@ interface Props {
   imagery?: boolean;
   /** Kompass ausblenden (z. B. wenn nach der Himmelsrichtung gefragt wird) */
   compass?: boolean;
+  /** Straßen (Index), deren Namen auf der Karte stehen sollen (bekannte Straßen) */
+  streetLabels?: number[];
 }
 
 const BI_CENTER: LngLat = [8.532, 52.022];
@@ -286,6 +288,7 @@ export function MapView(props: Props) {
     map.on('style.load', () => {
       baseRef.current(map, (map as unknown as { _bisimKind?: 'online' | 'offline' })._bisimKind ?? 'offline');
       reapplyOverlays(map);
+      knownRef.current(map);
     });
     map.once('load', () => propsRef.current.onReady?.(handle));
     return () => {
@@ -324,6 +327,37 @@ export function MapView(props: Props) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.basemap, dark, props.ds]);
+
+  // ---- Beschriftung bekannter Straßen (Symbol-Ebene entlang der Linie)
+  const labelsFc = useRef<GeoJSON.FeatureCollection>({ type: 'FeatureCollection', features: [] });
+  const applyKnownLabels = (map: MLMap) => {
+    if (!map.getStyle()?.glyphs) return;
+    if (map.getSource('known-labels')) (map.getSource('known-labels') as GeoJSONSource).setData(labelsFc.current);
+    else {
+      map.addSource('known-labels', { type: 'geojson', data: labelsFc.current });
+      map.addLayer({
+        id: 'known-labels', type: 'symbol', source: 'known-labels', minzoom: 13,
+        layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'symbol-spacing': 350, 'text-max-angle': 40 },
+        paint: { 'text-color': dark ? '#d6e4ff' : '#1d3557', 'text-halo-color': dark ? '#10151c' : '#ffffff', 'text-halo-width': 1.6 },
+      });
+    }
+  };
+  const knownRef = useRef(applyKnownLabels);
+  knownRef.current = applyKnownLabels;
+  useEffect(() => {
+    const map = mapRef.current;
+    const ds = props.ds;
+    if (!map || !ds) return;
+    labelsFc.current = {
+      type: 'FeatureCollection',
+      features: (props.streetLabels ?? []).flatMap((i) =>
+        ds.streets[i].e.map((eid) => ({ type: 'Feature' as const, properties: { name: ds.streets[i].name }, geometry: { type: 'LineString' as const, coordinates: ds.edges[eid].coords } })),
+      ),
+    };
+    if (map.isStyleLoaded()) knownRef.current(map);
+    // sonst übernimmt das style.load-Ereignis
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.streetLabels, props.ds]);
 
   // ---- Luftbild ein/aus (eigene Straßenlinien dann ausblenden, damit das Bild unverfälscht bleibt)
   useEffect(() => {
@@ -367,49 +401,67 @@ export function MapView(props: Props) {
       el.style.touchAction = '';
       return;
     }
+    // Ein Finger zeichnet, zwei Finger verschieben/zoomen die Karte weiterhin
     map.dragPan.disable();
-    map.touchZoomRotate.disable();
+    map.touchZoomRotate.enable();
+    if (!propsRef.current.allowRotate) map.touchZoomRotate.disableRotation();
     map.doubleClickZoom.disable();
     el.style.cursor = 'crosshair';
     el.style.touchAction = 'none';
     let pointer: number | null = null;
+    const active = new Set<number>();
+    let multi = false;
     let stroke: LngLat[] = [];
     let lastPx: [number, number] | null = null;
     const pos = (e: PointerEvent): [number, number] => {
       const r = el.getBoundingClientRect();
       return [e.clientX - r.left, e.clientY - r.top];
     };
-    const live = (s: LngLat[]) => {
-      overlays.current.set('draw-live', { kind: 'line', data: [{ coords: [s], color: '#e8590c', width: 4, opacity: 0.9 }] });
-      applyLine(map, 'draw-live', [{ coords: [s], color: '#e8590c', width: 4, opacity: 0.9 }]);
+    const clearLive = () => {
+      overlays.current.delete('draw-live');
+      if (map.getSource('ov-draw-live')) (map.getSource('ov-draw-live') as GeoJSONSource).setData({ type: 'FeatureCollection', features: [] });
+    };
+    const live = (st: LngLat[]) => {
+      const data: LineOverlay[] = [{ coords: [st], color: '#e8590c', width: 5, opacity: 0.9 }];
+      overlays.current.set('draw-live', { kind: 'line', data });
+      applyLine(map, 'draw-live', data);
     };
     const down = (e: PointerEvent) => {
-      if (pointer !== null) return;
+      if (e.button > 0) return; // nur linke Maustaste / Finger / Stift
+      active.add(e.pointerId);
+      if (active.size > 1) {
+        // zweiter Finger: Strich verwerfen, Karte bewegen lassen
+        multi = true;
+        pointer = null;
+        stroke = [];
+        clearLive();
+        return;
+      }
+      if (multi || pointer !== null) return;
       pointer = e.pointerId;
       el.setPointerCapture?.(e.pointerId);
       const px = pos(e);
       lastPx = px;
       const ll = map.unproject(px);
       stroke = [[ll.lng, ll.lat]];
-      e.preventDefault();
     };
     const move = (e: PointerEvent) => {
-      if (e.pointerId !== pointer) return;
+      if (e.pointerId !== pointer || multi) return;
       const px = pos(e);
       if (lastPx && Math.hypot(px[0] - lastPx[0], px[1] - lastPx[1]) < 4) return;
       lastPx = px;
       const ll = map.unproject(px);
       stroke.push([ll.lng, ll.lat]);
       live(stroke);
-      e.preventDefault();
     };
     const up = (e: PointerEvent) => {
+      active.delete(e.pointerId);
+      if (!active.size) multi = false;
       if (e.pointerId !== pointer) return;
       pointer = null;
       if (stroke.length > 1) propsRef.current.onStroke?.(stroke);
       stroke = [];
-      overlays.current.delete('draw-live');
-      if (map.getSource('ov-draw-live')) (map.getSource('ov-draw-live') as GeoJSONSource).setData({ type: 'FeatureCollection', features: [] });
+      clearLive();
     };
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);

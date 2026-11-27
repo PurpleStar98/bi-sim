@@ -23,6 +23,15 @@ Wöchentlich: **Einstellungen → Backup herunterladen**, Datei z. B. in deinen 
 * Weitere Werkzeuge: **„Straßen antippen“** (oder per Name hinzufügen) und **„Route“** (Start und Ziel antippen → alle Straßen der Strecke kommen dazu).
 * Das Gebiet ist danach überall voreingestellt (Startseite, Quiz, Kreuzungen, Route, Simulation) und lässt sich dort im Feld „Trainingsgebiet“ wechseln.
 
+## Rückgängig statt Doppelbestätigung
+
+* Nach dem Antippen einer Antwort oder Kartenstelle läuft ein kurzer Balken (Standard 2,5 s). In der Zeit: **„↶ Rückgängig“**, einfach **eine andere Antwort/Stelle antippen** oder **„Jetzt werten“**.
+* Die Bedenkzeit lässt sich unter Einstellungen → Training ändern oder abschalten. Die Antwortzeit zählt ab dem ersten Antippen.
+
+## Bekannte Straßen beschriften
+
+* Straßen, deren Lage du sicher kennst (Straßenerkennung „gefestigt“), stehen mit Namen auf den Trainingskarten – solange sie den Status behalten. Gefragte Straßen werden nie beschriftet. Abschaltbar in den Einstellungen.
+
 ## Eigener Startpunkt
 
 * **Mehr → Startpunkte**: Namen frei wählen, dann **„Aktuellen Standort verwenden“** (GPS) oder den Ort auf der Karte antippen → Speichern. Grün markiert = der nächste befahrbare Straßenknoten, an dem Aufgaben beginnen.
@@ -41,10 +50,10 @@ Wöchentlich: **Einstellungen → Backup herunterladen**, Datei z. B. in deinen 
 ## Route planen
 
 * Grüner Punkt = Start, roter Punkt = Ziel.
-* **Zeichnen:** Der große orange Knopf unten zeigt „✏️ Zeichnen aktiv“ – dann zeichnet dein Finger. Antippen schaltet auf **„✋ Karte bewegen“** um (verschieben/zoomen). Du kannst in mehreren Strichen zeichnen; ↶ nimmt den letzten Strich zurück.
+* **Zeichnen:** **Ein Finger zeichnet, zwei Finger verschieben/zoomen** die Karte. Nach jedem Strich zeigt „Erkannt: …“, welche Straßen die App in deiner Linie sieht (kräftige Linie = auf das Straßennetz übertragen). Mehrere Striche sind möglich; ↶ nimmt den letzten zurück. Der Knopf „Nur Karte bewegen“ schaltet das Zeichnen ganz aus.
 * **Abschnitte:** Straßenstücke vom Start aus nacheinander antippen (ein Tipp markiert bis zur nächsten Kreuzung, nochmal tippen entfernt).
 * **Ziel zuerst finden** (Häkchen vor dem Start): Das Ziel wird nur genannt; erst antippen, dann zeichnen.
-* **Zwischenpunkte:** Punkte antippen, durch die deine Route führen soll – dazwischen wird der schnellste Weg genommen.
+* **Zwischenpunkte:** Punkte antippen, durch die deine Route führen soll. Bis zum Einreichen siehst du nur die Punkte und ihre Reihenfolge (gerade Linien) – keine berechnete Route.
 * **Einreichen** → deine Route (orange) wird mit der schnellsten (blau), der kürzesten (violett) und ggf. einer Alternative verglichen. Hinweise zeigen Umwege, Einbahnstraßen und gesperrte Wege.
 * Tipp: Zum Zeichnen etwas hineinzoomen – dann trifft dein Finger die Straßen genauer.
 

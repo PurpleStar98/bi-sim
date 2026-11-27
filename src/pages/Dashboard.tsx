@@ -4,16 +4,17 @@ import { useDataset } from '../data/useDataset';
 import { allAttempts, allItems, allSessions, kvGet, type Attempt } from '../storage/db';
 import { districtProgress, overview, weakestItems, type DistrictProgress, type Overview } from '../stats/stats';
 import type { LearnItem } from '../learning/srs';
-import { Bar, Card, ErrorBox, Loading, pct, secs, Stat } from '../components/ui';
+import { Card, ErrorBox, Loading, pct, secs, Stat } from '../components/ui';
 import { Page } from '../components/Layout';
 import { ERROR_LABEL } from '../learning/quiz';
 import { AreaSelect, useArea } from '../components/AreaSelect';
+import { HeatPreview } from '../components/HeatPreview';
 
 const MODULE_LABEL: Record<string, string> = { quiz: 'Straßenquiz', kreuzung: 'Kreuzungstraining', route: 'Routenplanung', simulation: 'Simulation', stadtteil: 'Stadtbezirk', training: 'Tagestraining' };
 
 export function Dashboard() {
   const { ds, error } = useDataset();
-  const { key: areaKey, setKey: setAreaKey } = useArea(ds);
+  const { key: areaKey, area, setKey: setAreaKey } = useArea(ds);
   const [data, setData] = useState<{ ov: Overview; dp: DistrictProgress[]; weak: { item: LearnItem; w: number }[]; recent: { day: string; module: string; count: number; avg: number }[]; lastBackup: number } | null>(null);
   useEffect(() => {
     if (!ds) return;
@@ -25,32 +26,33 @@ export function Dashboard() {
   }, [ds]);
   if (error) return <ErrorBox>{error}</ErrorBox>;
   if (!ds || !data) return <Loading />;
-  const { ov, dp, weak } = data;
+  const { ov, weak } = data;
   const needsBackup = ov.trained > 20 && Date.now() - data.lastBackup > 14 * 86400000;
   return (
     <Page title="Übersicht">
       <div className="hero card">
-        <div>
-          <h2>Tagestraining</h2>
-          <p className="muted">
-            Ca. 10–15 Minuten, angepasst an deinen Lernstand. {ov.dueToday > 0 ? `${ov.dueToday} Wiederholungen sind heute fällig.` : 'Keine Wiederholungen fällig – es kommen neue Inhalte.'}
-          </p>
+        <div className="hero-row">
+          <div>
+            <h2>Tagestraining</h2>
+            <p className="muted small">{ov.dueToday > 0 ? `${ov.dueToday} Wiederholungen fällig · ca. 10–15 Minuten` : 'Ca. 10–15 Minuten, angepasst an deinen Lernstand'}</p>
+          </div>
+          <Link to="/training" className="btn primary big" data-testid="start-daily">
+            Starten
+          </Link>
         </div>
         <div className="hero-area">
           <AreaSelect ds={ds} value={areaKey} onChange={setAreaKey} />
         </div>
-        <Link to="/training" className="btn primary big" data-testid="start-daily">
-          Training starten
-        </Link>
       </div>
       {needsBackup && (
         <div className="notice">
           Deine Daten liegen nur in diesem Browser. <Link to="/einstellungen#backup">Jetzt ein Backup erstellen</Link>
         </div>
       )}
+      <HeatPreview ds={ds} area={area} />
       <div className="stat-grid">
         <Stat label="Straßen trainiert" value={ov.trained} sub={`von ${ov.totalStreets}`} />
-        <Stat label="Sicher beherrscht" value={ov.secure} />
+        <Stat label="Wiederholabstand ≥ 21 Tage" value={ov.secure} />
         <Stat label="Noch unbekannt" value={ov.unknown} />
         <Stat label="Heute fällig" value={ov.dueToday} />
         <Stat label="Trefferquote (30 Tage)" value={pct(ov.accuracy)} />
@@ -58,20 +60,6 @@ export function Dashboard() {
         <Stat label="Trainingszeit (7 Tage)" value={`${ov.weekMinutes} min`} />
         <Stat label="Trainingsserie" value={`${ov.streakDays} ${ov.streakDays === 1 ? 'Tag' : 'Tage'}`} />
       </div>
-      <div className="grid-2">
-        <Card title="Fortschritt nach Stadtbezirk" actions={<Link to="/stadtteile">Alle</Link>}>
-          <ul className="district-list">
-            {dp.map((d) => (
-              <li key={d.name}>
-                <Link to={`/stadtteile/${encodeURIComponent(d.name)}`}>{d.name}</Link>
-                <Bar value={d.known} max={d.total} label={`${d.name}: ${d.known} von ${d.total} gefestigt`} />
-                <span className="muted small">
-                  {d.known}/{d.total}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Card>
         <Card title="Aktuelle Schwächen" actions={<Link to="/fortschritt">Details</Link>}>
           {weak.length === 0 ? (
             <p className="muted">Noch keine Schwächen erkannt. Trainiere ein paar Runden.</p>
@@ -94,7 +82,6 @@ export function Dashboard() {
             </Link>
           )}
         </Card>
-      </div>
       <Card title="Letzte Trainingseinheiten">
         {data.recent.length === 0 ? (
           <p className="muted">Noch kein Training. Starte mit dem Tagestraining oder dem Straßenquiz.</p>

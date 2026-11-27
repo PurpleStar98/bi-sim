@@ -9,6 +9,9 @@ import { statusOf, STATUS_LABEL, type LearnItem } from '../learning/srs';
 import { MapView, type MapHandle } from '../map/MapView';
 import { useOrientation } from '../map/useOrientation';
 import { Countdown, OrientationBar } from '../components/ui';
+import { UndoBar, useDelayedCommit } from '../components/UndoBar';
+import { useSettings } from '../settings/settings';
+import { useKnownLabels } from '../map/useKnownLabels';
 
 interface Props {
   ds: Dataset;
@@ -28,6 +31,10 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded 
   const session = useSessionLog('quiz');
   const orient = useOrientation(handle, null);
   const street = streets[idx];
+  const undo = useDelayedCommit();
+  const { settings, update } = useSettings();
+  // bekannte Straßen beschriften – nie die gesuchte (und gleichnamige)
+  const labels = useKnownLabels(ds, street ? new Set((ds.byStreetName.get(street.name) ?? []).map((s) => s.idx)) : undefined);
 
   const startView = useMemo(() => area?.bbox ?? ds.meta.bbox, [ds, area]);
 
@@ -40,9 +47,10 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded 
   }, [handle, street, startView]);
 
   const submit = useCallback(
-    async (tap: LngLat | null, mpp: number) => {
+    async (tap: LngLat | null, mpp: number, msAtTap?: number) => {
       if (!street || answer) return;
-      const ms = performance.now() - startT.current;
+      handle?.clear('tap-pending');
+      const ms = msAtTap ?? performance.now() - startT.current;
       const tol = hitTolerance(mpp);
       const res: StreetAnswer & { tap: LngLat; timeout?: boolean } = tap
         ? { ...scoreStreetAnswer(ds, street, tap, tol), tap }
@@ -59,7 +67,10 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded 
         const lines = ds.streetLines(street);
         handle.setLines('target', [{ coords: lines, color: '#2f9e44', width: 6, casing: true }]);
         const others = (ds.byStreetName.get(street.name) ?? []).filter((s) => s.idx !== street.idx);
-        if (others.length) handle.setLines('same', [{ coords: others.flatMap((s) => ds.streetLines(s)), color: '#868e96', width: 4, dash: [2, 1.5] }]);
+        if (others.length) {
+          handle.setLines('same', [{ coords: others.flatMap((s) => ds.streetLines(s)), color: '#7048e8', width: 5, dash: [2, 1.5], casing: true }]);
+          handle.setLabels('same', others.map((s) => ({ p: s.c, text: `gleichnamig: ${s.name} (${ds.primaryDistrict(s) ?? '?'})`, tone: 'info' as const })));
+        }
         if (tap) {
           handle.setLines('gap', [{ coords: [[tap, res.nearest]], color: '#e8590c', width: 2, dash: [2, 2] }]);
           handle.setPoints('tap', [{ p: tap, color: '#e8590c', radius: 7 }]);
@@ -72,6 +83,19 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded 
     },
     [answer, ds, handle, session, street],
   );
+
+  const showSame = () => {
+    if (!handle || !street) return;
+    const all = (ds.byStreetName.get(street.name) ?? []).flatMap((s) => ds.streetLines(s)).flat();
+    handle.fit(all, { padding: 40, maxZoom: 15, sheet: true });
+  };
+
+  const onMapTap = (p: LngLat, mpp: number) => {
+    if (!street || answer) return;
+    const ms = performance.now() - startT.current;
+    handle?.setPoints('tap-pending', [{ p, color: '#fd7e14', radius: 9 }]);
+    undo.schedule('Tipp gesetzt', () => submit(p, mpp, ms), () => handle?.clear('tap-pending'));
+  };
 
   const next = async () => {
     setAnswer(null);
@@ -96,11 +120,12 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded 
         <div className="task-q">
           <span className="muted">Wo liegt</span> <strong data-testid="quiz-street">{ds.streetLabel(street)}</strong>?
         </div>
-        {!answer && <div className="task-hint">Tippe auf die Karte, wo du die Straße vermutest. Zoomen und Verschieben ist erlaubt.</div>}
+        {!answer && <div className="task-hint">Tippe auf die Karte, wo du die Straße vermutest. Danach kurz Zeit für „Rückgängig“ – oder einfach neu tippen.</div>}
       </div>
-      <MapView ds={ds} onReady={setHandle} onClick={(p, mpp) => submit(p, mpp)} allowRotate={orient.allowRotate} className="trainer-map">
-        <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable={false} onRotate={orient.rotate} />
+      <MapView ds={ds} onReady={setHandle} onClick={onMapTap} allowRotate={orient.allowRotate} className="trainer-map" imagery={settings.imagery} streetLabels={answer ? undefined : labels}>
+        <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable={false} onRotate={orient.rotate} imagery={settings.imagery} onImagery={(v) => update({ imagery: v })} />
       </MapView>
+      {!answer && <UndoBar ctl={undo} />}
       {answer && (
         <div className={`sheet tone-${toneOf(answer.grade)}`} data-testid="quiz-feedback">
           <div className="sheet-head">
@@ -119,7 +144,14 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded 
             )}
             {answer.sameName && <li>Das war die gleichnamige Straße in {ds.primaryDistrict(answer.sameName) ?? 'einem anderen Bezirk'} – halbe Punkte.</li>}
             {answer.errorType && ERROR_LABEL[answer.errorType] && <li className="muted">Fehlerart: {ERROR_LABEL[answer.errorType]}</li>}
-            {street.dup && !answer.sameName && <li className="muted">Den Namen gibt es {street.dup}× in Bielefeld (grau gestrichelt).</li>}
+            {street.dup && !answer.sameName && (
+              <li className="muted">
+                Den Namen gibt es {street.dup}× in Bielefeld (violett gestrichelt).{' '}
+                <button type="button" className="link-btn small" onClick={showSame} data-testid="show-same">
+                  Alle zeigen
+                </button>
+              </li>
+            )}
             {answer.item && (
               <li className="muted">
                 Lernstand: {STATUS_LABEL[statusOf(answer.item)]} · nächste Wiederholung {answer.item.interval >= 1 ? `in ${Math.round(answer.item.interval)} Tag(en)` : 'in 10 Minuten'}
