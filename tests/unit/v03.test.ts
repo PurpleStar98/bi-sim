@@ -58,7 +58,7 @@ describe('Kenntnismodell', () => {
     expect(m.streets.get(h.idx)!.due).toBe(1);
   });
   it('Schätzung ist nachvollziehbar (Formel)', () => {
-    const e: Evidence = { n: 1, wsum: 1, wscore: 1, days: new Set(['x']), last: NOW, scores: [1], modules: new Set(['quiz']), errors: {} };
+    const e: Evidence = { n: 1, wsum: 1, wscore: 1, days: new Set(['x']), last: NOW, scores: [1], modules: new Set(['quiz']), errors: {}, tipped: 0, lastTipped: false };
     expect(estimate(e, NOW).value).toBeCloseTo((1 + 0.35 * 1.5) / (1 + 1.5));
   });
 });

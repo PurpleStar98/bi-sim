@@ -19,6 +19,12 @@ async function onlyTypes(page: Page, keep: string[]) {
   }
 }
 
+/** Straßenfotos aus (Tests sollen nicht von externen Bilddiensten abhängen) */
+async function noPhotos(page: Page) {
+  const cb = page.getByLabel(/Straßenfotos verwenden/);
+  if (await cb.isChecked()) await cb.uncheck();
+}
+
 async function waitMap(page: Page) {
   await expect(page.locator('.maplibregl-canvas').first()).toBeVisible();
   await page.waitForTimeout(800);
@@ -123,6 +129,7 @@ test('Kreuzungstraining: Multiple Choice und Rückmeldung', async ({ page }) => 
 
 test('Simulation im Kartenmodus mit Kartenrotation', async ({ page }) => {
   await page.goto('/#/simulation');
+  await noPhotos(page);
   await page.getByLabel('mit Routenaufgabe').uncheck();
   await page.getByTestId('sim-start').click();
   await expect(page.getByTestId('sim-question')).toContainText('Auf welcher Straße');
@@ -143,8 +150,10 @@ test('Simulation im Kartenmodus mit Kartenrotation', async ({ page }) => {
   await expect(page.getByTestId('sim-question')).toContainText('Wo in Bielefeld');
   const b = await mapBox(page);
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.getByTestId('undo-now').click();
   await expect(page.getByTestId('sim-feedback')).toContainText('entfernt');
   await page.getByTestId('sim-next').click();
+  await page.getByTestId('sim-finish').click();
   await expect(page.getByTestId('sim-summary')).toBeVisible();
 });
 
@@ -221,6 +230,7 @@ test('Kreuzung im Luftbild benennen (Eingabe mit Vorschlägen)', async ({ page }
 
 test('Simulation: FR-Hinweis, Ziel zuerst suchen, dann Route zeichnen', async ({ page }) => {
   await page.goto('/#/simulation');
+  await noPhotos(page);
   await page.getByTestId('sim-start').click();
   await expect(page.getByTestId('fr-hint')).toContainText(/FR (Norden|Nordosten|Osten|Südosten|Süden|Südwesten|Westen|Nordwesten)/);
   await expect(page.getByTestId('map')).toHaveAttribute('data-imagery', '1');
@@ -232,6 +242,7 @@ test('Simulation: FR-Hinweis, Ziel zuerst suchen, dann Route zeichnen', async ({
   }
   const b = await mapBox(page);
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.getByTestId('undo-now').click();
   await page.getByTestId('sim-next').click();
   await expect(page.getByTestId('find-hint')).toBeVisible();
   await expect(page.getByTestId('route-target')).toContainText('Kreuzung');
@@ -313,20 +324,44 @@ test('Ortskenntnis-Karte: Heatmap mit Demo-Lernstand, Filter, Detail, Fokus-Trai
   await expect(page.getByText(/Schritt 1\/\d/)).toBeVisible();
 });
 
-test('Simulation Stufe 1 (Auswahl) und Stufe 2 (ohne Kompass)', async ({ page }) => {
+test('Simulation Stufe 1 (Auswahl) und Stufe 2 als Einzelaufgaben mit „Nächste Aufgabe“', async ({ page }) => {
   await page.goto('/#/simulation');
+  await noPhotos(page);
   await page.getByRole('radio', { name: 'Auswahl', exact: true }).click();
   await page.getByTestId('stage-1').click();
   await expect(page.getByTestId('stage-question')).toContainText('Welche Straße ist das?');
   await page.locator('.choices .choice').first().click();
   await expect(page.getByTestId('stage-feedback')).toBeVisible();
-  await page.getByTestId('stage-next').click();
+  await page.getByTestId('stage-next').click(); // „Beenden“
   await expect(page.getByTestId('sim-summary')).toBeVisible();
   await page.getByTestId('stage-2').click();
-  await expect(page.getByTestId('stage-question')).toContainText('Himmelsrichtung');
-  await expect(page.locator('.maplibregl-ctrl-compass')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Norden', exact: true }).click();
-  await expect(page.getByTestId('stage-feedback')).toContainText('Du fährst Richtung');
+  // Stufe 2: genau eine Orientierungsaufgabe je Ort, ohne Kompass
+  for (let unit = 0; unit < 2; unit++) {
+    // neue Aufgabe abwarten (die Rückmeldung der vorherigen ist verschwunden)
+    await expect(page.getByTestId('stage-feedback')).toHaveCount(0, { timeout: 15000 });
+    const q = page.getByTestId('stage-question');
+    await expect(q).toContainText(/Himmelsrichtung|Stadtbezirk|Hauptverkehrsstraße|Wo in Bielefeld/, { timeout: 15000 });
+    await expect(page.getByTestId('subtask-nav')).toHaveCount(0);
+    const text = (await q.textContent()) ?? '';
+    if (/Himmelsrichtung/.test(text)) {
+      await expect(page.locator('.maplibregl-ctrl-compass')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Norden', exact: true }).click();
+      await expect(page.getByTestId('stage-feedback')).toContainText(/° = (Norden|Nordosten|Osten|Südosten|Süden|Südwesten|Westen|Nordwesten)/);
+    } else if (/Wo in Bielefeld/.test(text)) {
+      await page.getByTestId('peek-done').click();
+      await waitMap(page);
+      const b = await mapBox(page);
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      await page.getByTestId('undo-now').click();
+      await expect(page.getByTestId('stage-feedback')).toContainText('vom tatsächlichen Standort');
+    } else {
+      await page.locator('.choices .choice').first().click();
+      await expect(page.getByTestId('stage-feedback')).toContainText('Richtig');
+    }
+    if (unit === 0) await page.getByTestId('stage-next-task').click();
+    else await page.getByTestId('stage-next').click();
+  }
+  await expect(page.getByTestId('sim-units')).toContainText('2 Aufgaben');
 });
 
 test('Simulation Stufe 5: Route im Kopf als Straßenfolge', async ({ page }) => {
@@ -345,6 +380,7 @@ test('Simulation Stufe 5: Route im Kopf als Straßenfolge', async ({ page }) => 
 
 test('Simulation Stufe 6: Streckenverfolgung ohne Karte', async ({ page }) => {
   await page.goto('/#/simulation');
+  await noPhotos(page);
   await page.getByTestId('stage-6').click();
   await expect(page.getByTestId('drive-card')).toContainText('Start:');
   await expect(page.getByTestId('map')).toHaveCount(0);
@@ -363,6 +399,8 @@ test('Simulation Stufe 6: Streckenverfolgung ohne Karte', async ({ page }) => {
   const b = await mapBox(page);
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
   await expect(page.getByTestId('stage-feedback')).toContainText('vom Endpunkt');
+  // falsch eingegebene Straßen der Zwischenfragen werden ehrlich eingeordnet
+  await expect(page.getByTestId('name-compare')).toContainText('Weiß ich nicht');
 });
 
 test('Routen: Vergleich, Bezirk → Bezirk und Planung im Kopf', async ({ page }) => {
@@ -471,4 +509,120 @@ test('Startseite zeigt die Ortskenntnis-Karte', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByTestId('heat-preview')).toContainText('Deine Ortskenntnis');
   await expect(page.getByTestId('heat-preview')).toContainText('Untrainiert');
+});
+
+// ---------------------------------------------------------------- v0.4
+
+test('Tipps: gestuft, mit Abzug, auf der Karte eingegrenzt', async ({ page }) => {
+  await page.goto('/#/quiz');
+  await page.getByTestId('quiz-start').click();
+  await waitMap(page);
+  await page.getByTestId('tip-btn').click();
+  await expect(page.getByTestId('tip-list')).toContainText('Stadtbezirk');
+  await page.getByTestId('tip-btn').click();
+  await expect(page.getByTestId('tip-list').locator('li.tip')).toHaveCount(2);
+  const b = await mapBox(page);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.getByTestId('undo-now').click();
+  await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+  await expect(page.getByTestId('tip-btn')).toHaveCount(0); // nach der Auflösung keine Tipps mehr
+});
+
+test('Serie mit Auswertung am Ende: zurückblättern, Antwort ändern, einmal werten', async ({ page }) => {
+  await page.goto('/#/quiz');
+  await page.getByRole('radio', { name: 'Am Ende (änderbar)' }).click();
+  await page.getByTestId('quiz-start').click();
+  await waitMap(page);
+  const b = await mapBox(page);
+  const count = Number((await page.locator('.task-meta .pill').first().textContent())!.split('/')[1]);
+  for (let i = 0; i < count; i++) {
+    await page.mouse.click(b.x + b.width * (0.4 + i * 0.01), b.y + b.height / 2);
+    await page.getByTestId('undo-now').click();
+    if (i < count - 1) await page.getByTestId('series-next').click();
+  }
+  // zurück zur ersten Aufgabe: Antwort ist noch da und änderbar
+  await page.getByTestId('sub-dot-0').click();
+  await expect(page.locator('.task-meta .pill').first()).toHaveText(`1 / ${count}`);
+  await expect(page.getByText('Deine Antwort (blau) ist gespeichert')).toBeVisible();
+  await page.mouse.click(b.x + b.width * 0.6, b.y + b.height * 0.4);
+  await page.getByTestId('undo-now').click();
+  await page.getByTestId(`sub-dot-${count - 1}`).click();
+  await page.getByTestId('series-evaluate').click();
+  await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+  await expect(page.locator('.task-meta .pill').first()).toHaveText(`1 / ${count}`);
+  // durch die Ergebnisse blättern und abschließen
+  for (let i = 0; i < count - 1; i++) await page.getByTestId('quiz-next').click();
+  await page.getByTestId('quiz-next').click();
+  // jede Straße genau einmal gewertet
+  await expect(page.getByTestId('summary')).toContainText(`Durchschnitt aus ${count} Aufgaben`);
+  await expect(page.getByTestId('summary').locator('tbody tr')).toHaveCount(count);
+});
+
+test('Kartenmaximierung: Karte füllt den Bildschirm, nichts geht verloren', async ({ page }) => {
+  await page.goto('/#/route');
+  await page.getByTestId('route-start-btn').click();
+  await waitMap(page);
+  const target = await page.getByTestId('route-target').textContent();
+  await page.getByTestId('map-maximize').click();
+  await expect(page.getByTestId('max-strip')).toBeVisible();
+  const vp = page.viewportSize()!;
+  const box = (await page.locator('.map-wrap.maxed').boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(vp.width - 1);
+  expect(box.height).toBeGreaterThanOrEqual(vp.height - 1);
+  await expect(page.locator('.bottom-nav')).toBeHidden();
+  await page.getByTestId('map-restore').click();
+  await expect(page.getByTestId('max-strip')).toHaveCount(0);
+  await expect(page.getByTestId('route-target')).toHaveText(target!);
+  // Escape verlässt die Maximierung ebenfalls
+  await page.getByTestId('map-maximize').click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('max-strip')).toHaveCount(0);
+});
+
+test('Straße des Tages: stabil für den Tag', async ({ page }) => {
+  await page.goto('/');
+  const card = page.getByTestId('street-of-day');
+  await expect(card).toBeVisible();
+  const name = await card.locator('.sod-name').textContent();
+  await expect(card).toContainText('lang');
+  await page.reload();
+  await expect(page.getByTestId('street-of-day').locator('.sod-name')).toHaveText(name!);
+  await page.getByTestId('sod-show').click();
+  await expect(card.locator('.maplibregl-canvas')).toBeVisible();
+});
+
+test('Kreuzung benennen: falscher Name wird ehrlich eingeordnet, „Weiß nicht“ differenziert', async ({ page }) => {
+  await page.goto('/#/kreuzung');
+  await onlyTypes(page, ['Kreuzung im Luftbild benennen']);
+  await page.getByTestId('net-start').click();
+  await page.getByTestId('name-input-0').fill('Gibtsnichtweg');
+  await page.getByTestId('name-submit').click();
+  await expect(page.getByTestId('wrong-input').first()).toContainText('Gibtsnichtweg');
+  await page.getByTestId('net-next').click();
+  await page.getByTestId('dont-know').click();
+  await page.getByTestId('dk-abruf').click();
+  await expect(page.getByTestId('net-feedback')).toContainText('Nicht abrufbar');
+});
+
+test('Startpunkt mit Startstraße: Route im Kopf ist vorausgefüllt', async ({ page }) => {
+  await page.goto('/#/startpunkte');
+  await page.getByTestId('sp-name').fill('Ausgangsort');
+  await waitMap(page);
+  const b = await mapBox(page);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await expect(page.getByTestId('sp-street-select')).toBeVisible();
+  await page.getByTestId('sp-save').click();
+  await expect(page.getByTestId('sp-street').first()).toContainText('(automatisch)');
+  const street = (await page.getByTestId('sp-street').first().textContent())!.replace(/^Startstraße \(Route im Kopf\): /, '').replace(' (automatisch)', '').trim();
+  await page.goto('/#/route');
+  await page.getByRole('radio', { name: 'Im Kopf' }).click();
+  await page.getByTestId('route-start-btn').click();
+  await expect(page.getByTestId('seq-list').locator('li').first()).toContainText(street);
+  await expect(page.getByTestId('start-street-hint')).toBeVisible();
+});
+
+test('Straßenfotos prüfen: Seite erreichbar', async ({ page }) => {
+  await page.goto('/#/bilder');
+  await expect(page.getByRole('heading', { name: 'Straßenfotos prüfen' })).toBeVisible();
+  await expect(page.getByText('Noch keine Korrekturen.')).toBeVisible();
 });

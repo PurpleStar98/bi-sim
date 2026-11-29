@@ -166,8 +166,11 @@ export function evaluateRoute(
   if (onewayViolations.length) notes.push(`Gegen die Einbahnrichtung befahren: ${onewayViolations.join(', ')}.`);
   if (nonCar.length) notes.push(`Für Kfz nicht freigegeben (laut OSM): ${nonCar.join(', ')}.`);
   if (turnIssues.length) notes.push(`Nicht fahrbar: ${turnIssues.join('; ')}.`);
-  for (const d of detours.slice(0, 3))
-    notes.push(`Umweg über ${d.streets.slice(0, 3).join(' → ')} (${formatDistance(d.len)}). Direkter: ${d.directStreets.slice(0, 3).join(' → ')} (${formatDistance(d.direct)}).`);
+  for (const d of detours.slice(0, 3)) {
+    // „Direkter“ nur nennen, wenn es tatsächlich eine benannte, kürzere Verbindung gibt (sonst z. B. Hin- und Rückfahrt)
+    const direct = d.directStreets.length && d.direct > 0 ? ` Direkter: ${d.directStreets.slice(0, 3).join(' → ')} (${formatDistance(d.direct)}).` : ' Hier wäre es ohne diesen Abschnitt direkt weitergegangen.';
+    notes.push(`Umweg über ${d.streets.slice(0, 3).join(' → ')} (${formatDistance(d.len)}).${direct}`);
+  }
   return {
     reliable,
     reachedStart,

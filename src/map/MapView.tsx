@@ -35,12 +35,32 @@ export interface LabelOverlay {
   text: string;
   tone?: 'ok' | 'bad' | 'info' | 'neutral';
 }
+/** Fläche (z. B. Bezirk oder Tipp-Kreis): Multipolygon [Polygon[Ring[Punkt]]] */
+export interface AreaOverlay {
+  polys: LngLat[][][];
+  color: string;
+  opacity?: number;
+}
+
+/** Kreis als Polygon (Radius in Metern) */
+export function circlePolygon(center: LngLat, radius: number, n = 72): LngLat[][][] {
+  const kx = 111319.49 * Math.cos((center[1] * Math.PI) / 180);
+  const ky = 111132.954;
+  const ring: LngLat[] = [];
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * 2 * Math.PI;
+    ring.push([center[0] + (Math.sin(a) * radius) / kx, center[1] + (Math.cos(a) * radius) / ky]);
+  }
+  return [[ring]];
+}
 
 export interface MapHandle {
   map: MLMap;
   setLines(id: string, lines: LineOverlay[]): void;
   setPoints(id: string, pts: PointOverlay[]): void;
   setLabels(id: string, labels: LabelOverlay[]): void;
+  /** Flächen (gefüllt, mit Umriss) – z. B. Eingrenzung durch einen Tipp */
+  setAreas(id: string, areas: AreaOverlay[]): void;
   clear(id?: string): void;
   fit(points: LngLat[] | [number, number, number, number], opts?: { padding?: number; maxZoom?: number; bearing?: number; duration?: number; sheet?: boolean; bar?: boolean }): void;
   metersPerPixel(): number;
@@ -66,9 +86,22 @@ interface Props {
   compass?: boolean;
   /** Straßen (Index), deren Namen auf der Karte stehen sollen (bekannte Straßen) */
   streetLabels?: number[];
+  /** Kartenmaximierung anbieten (Standard: ja) */
+  maximizable?: boolean;
+  /** Kurztext der Aufgabe, der bei maximierter Karte oben eingeblendet bleibt */
+  maxTitle?: React.ReactNode;
 }
 
 const BI_CENTER: LngLat = [8.532, 52.022];
+
+const ICON_MAX = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_MIN = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function setMaxBtnState(b: HTMLButtonElement, maxed: boolean) {
+  b.innerHTML = maxed ? ICON_MIN : ICON_MAX;
+  b.title = maxed ? 'Karte verkleinern' : 'Karte maximieren';
+  b.setAttribute('aria-label', b.title);
+  b.setAttribute('aria-pressed', String(maxed));
+}
 maplibregl.setWorkerUrl(workerUrl);
 
 /**
@@ -109,7 +142,7 @@ function roadsGeoJson(ds: Dataset): GeoJSON.FeatureCollection {
 export function MapView(props: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MLMap | null>(null);
-  const overlays = useRef(new Map<string, { kind: 'line' | 'point'; data: LineOverlay[] | PointOverlay[] }>());
+  const overlays = useRef(new Map<string, { kind: 'line' | 'point' | 'area'; data: LineOverlay[] | PointOverlay[] | AreaOverlay[] }>());
   const labels = useRef(new Map<string, maplibregl.Marker[]>());
   const propsRef = useRef(props);
   propsRef.current = props;
@@ -117,6 +150,10 @@ export function MapView(props: Props) {
   const dark = useIsDark();
   const [styleKind, setStyleKind] = useState<'online' | 'offline' | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
+  const [maxed, setMaxed] = useState(false);
+  const maxBtn = useRef<HTMLButtonElement | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const toggleMaxRef = useRef(() => setMaxed((m) => !m));
 
   // ---- Overlay-Hilfen
   const applyLine = (map: MLMap, id: string, lines: LineOverlay[]) => {
@@ -147,6 +184,19 @@ export function MapView(props: Props) {
       map.addLayer({ id: src, type: 'circle', source: src, paint: { 'circle-color': ['get', 'color'], 'circle-radius': ['get', 'r'], 'circle-stroke-color': ['get', 'stroke'], 'circle-stroke-width': 2.5 } });
     }
   };
+  const applyAreas = (map: MLMap, id: string, areas: AreaOverlay[]) => {
+    const src = `ov-${id}`;
+    const fc: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: areas.map((a) => ({ type: 'Feature', properties: { color: a.color, opacity: a.opacity ?? 0.14 }, geometry: { type: 'MultiPolygon', coordinates: a.polys } })),
+    };
+    if (map.getSource(src)) (map.getSource(src) as GeoJSONSource).setData(fc);
+    else {
+      map.addSource(src, { type: 'geojson', data: fc });
+      map.addLayer({ id: `${src}-fill`, type: 'fill', source: src, paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['get', 'opacity'] } });
+      map.addLayer({ id: src, type: 'line', source: src, paint: { 'line-color': ['get', 'color'], 'line-width': 2.5, 'line-dasharray': [2, 1.5] } });
+    }
+  };
   const addBaseLayers = (map: MLMap, kind: 'online' | 'offline') => {
     const ds = propsRef.current.ds;
     ensureDopProtocol();
@@ -173,6 +223,7 @@ export function MapView(props: Props) {
   const reapplyOverlays = (map: MLMap) => {
     for (const [id, o] of overlays.current) {
       if (o.kind === 'line') applyLine(map, id, o.data as LineOverlay[]);
+      else if (o.kind === 'area') applyAreas(map, id, o.data as AreaOverlay[]);
       else applyPoints(map, id, o.data as PointOverlay[]);
     }
   };
@@ -202,6 +253,28 @@ export function MapView(props: Props) {
     }
     map.addControl(new maplibregl.NavigationControl({ showCompass: props.compass !== false, visualizePitch: false, showZoom: true }), 'top-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+    if (props.maximizable !== false) {
+      // Karte maximieren (eigene Schaltfläche unter Zoom/Kompass)
+      const ctl: maplibregl.IControl = {
+        onAdd() {
+          const div = document.createElement('div');
+          div.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'map-max-btn';
+          b.setAttribute('data-testid', 'map-maximize');
+          b.onclick = () => toggleMaxRef.current();
+          div.appendChild(b);
+          maxBtn.current = b;
+          setMaxBtnState(b, false);
+          return div;
+        },
+        onRemove() {
+          maxBtn.current = null;
+        },
+      };
+      map.addControl(ctl, 'top-right');
+    }
     mapRef.current = map;
     const handle: MapHandle = {
       map,
@@ -212,6 +285,10 @@ export function MapView(props: Props) {
       setPoints(id, pts) {
         overlays.current.set(id, { kind: 'point', data: pts });
         if (map.getStyle()) applyPoints(map, id, pts);
+      },
+      setAreas(id, areas) {
+        overlays.current.set(id, { kind: 'area', data: areas });
+        if (map.getStyle()) applyAreas(map, id, areas);
       },
       setLabels(id, list) {
         labels.current.get(id)?.forEach((m) => m.remove());
@@ -228,7 +305,7 @@ export function MapView(props: Props) {
         for (const i of ids) {
           overlays.current.delete(i);
           const src = `ov-${i}`;
-          for (const l of [`${src}-case`, src]) if (map.getLayer(l)) map.removeLayer(l);
+          for (const l of [`${src}-case`, `${src}-fill`, src]) if (map.getLayer(l)) map.removeLayer(l);
           if (map.getSource(src)) map.removeSource(src);
         }
         const lids = id ? [id] : [...labels.current.keys()];
@@ -290,7 +367,11 @@ export function MapView(props: Props) {
       reapplyOverlays(map);
       knownRef.current(map);
     });
-    map.once('load', () => propsRef.current.onReady?.(handle));
+    map.once('load', () => {
+      // Quellenangabe auf schmalen Karten eingeklappt starten (über ⓘ jederzeit sichtbar)
+      if ((container.current?.clientWidth ?? 0) < 640) container.current?.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
+      propsRef.current.onReady?.(handle);
+    });
     return () => {
       map.remove();
       mapRef.current = null;
@@ -327,6 +408,39 @@ export function MapView(props: Props) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.basemap, dark, props.ds]);
+
+  // ---- Kartenmaximierung: Karte füllt den Bildschirm, Aufgabenfelder treten zurück (nichts wird verworfen)
+  useEffect(() => {
+    if (maxBtn.current) setMaxBtnState(maxBtn.current, maxed);
+    const map = mapRef.current;
+    requestAnimationFrame(() => map?.resize());
+    if (!maxed) return;
+    document.body.classList.add('map-maximized');
+    // Zurück-Taste (Android) verkleinert die Karte statt die Seite zu verlassen
+    let pushed = false;
+    try {
+      history.pushState({ ...(history.state ?? {}), bisimMapMax: true }, '');
+      pushed = true;
+    } catch {
+      /* ohne History weiter */
+    }
+    const onPop = () => {
+      pushed = false;
+      setMaxed(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMaxed(false);
+    };
+    window.addEventListener('popstate', onPop);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.classList.remove('map-maximized');
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('keydown', onKey);
+      if (pushed && history.state?.bisimMapMax) history.back();
+      requestAnimationFrame(() => map?.resize());
+    };
+  }, [maxed]);
 
   // ---- Beschriftung bekannter Straßen (Symbol-Ebene entlang der Linie)
   const labelsFc = useRef<GeoJSON.FeatureCollection>({ type: 'FeatureCollection', features: [] });
@@ -476,9 +590,17 @@ export function MapView(props: Props) {
   }, [props.drawMode]);
 
   return (
-    <div className={`map-wrap ${props.className ?? ''}`}>
+    <div ref={wrapRef} className={`map-wrap ${props.className ?? ''} ${maxed ? 'maxed' : ''}`}>
       <div ref={container} className="map" aria-label={props.label ?? 'Karte'} data-testid="map" data-style={styleKind ?? ''} data-imagery={props.imagery ? '1' : '0'} />
       {mapError && <div className="map-error">{mapError}</div>}
+      {maxed && (
+        <div className="max-strip" data-testid="max-strip">
+          <span className="max-title">{props.maxTitle ?? 'Karte maximiert'}</span>
+          <button type="button" className="btn small" onClick={() => setMaxed(false)} data-testid="map-restore">
+            Verkleinern
+          </button>
+        </div>
+      )}
       {props.children}
       {styleKind === 'offline' && settings.basemap !== 'offline' && <div className="map-badge" title="Online-Karte nicht erreichbar">Offline-Karte</div>}
     </div>

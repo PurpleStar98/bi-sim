@@ -83,7 +83,7 @@ export function UndoBar({ ctl, inline }: { ctl: ReturnType<typeof useDelayedComm
 }
 
 /** Auswahlknöpfe mit kurzer Bedenkzeit: Tippen markiert, nach der Bedenkzeit wird gewertet (Rückgängig/andere Wahl möglich) */
-export function DelayedChoices({ options, onPick, className = 'choices', label = 'Antwortmöglichkeiten', columns }: { options: string[]; onPick: (o: string, i: number) => void; className?: string; label?: string; columns?: number }) {
+export function DelayedChoices({ options, onPick, className = 'choices', label = 'Antwortmöglichkeiten', columns, disabled }: { options: string[]; onPick: (o: string, i: number) => void; className?: string; label?: string; columns?: number; /** durch Tipps ausgeblendete Optionen */ disabled?: Set<number> }) {
   const ctl = useDelayedCommit();
   const [pending, setPending] = useState<number | null>(null);
   return (
@@ -93,7 +93,8 @@ export function DelayedChoices({ options, onPick, className = 'choices', label =
           <button
             key={o}
             type="button"
-            className={`btn choice ${pending === i ? 'pending' : ''}`}
+            className={`btn choice ${pending === i ? 'pending' : ''} ${disabled?.has(i) ? 'removed' : ''}`}
+            disabled={disabled?.has(i)}
             onClick={() => {
               setPending(i);
               ctl.schedule(`„${o}“ gewählt`, () => {

@@ -9,6 +9,7 @@ import { allItems } from '../storage/db';
 import { TASK_LABEL, TaskFactory, type NetworkTask, type TaskType } from '../tasks/networkTasks';
 import { ErrorBox, Loading } from '../components/ui';
 import { Page } from '../components/Layout';
+import { SeriesModeField } from '../components/SeriesModeField';
 import { Summary } from '../components/Summary';
 import { DifficultySelect } from './QuizPage';
 import { AreaSelect, useArea } from '../components/AreaSelect';
@@ -45,6 +46,7 @@ export function KreuzungPage() {
         <p className="muted">Aufgaben zu Kreuzungen und Zusammenhängen im Straßennetz. Alle Aufgaben werden aus OSM-Daten erzeugt und nur gestellt, wenn die Antwort eindeutig ist.</p>
         <AreaSelect ds={ds} value={areaKey} onChange={setAreaKey} />
         <DifficultySelect value={difficulty} onChange={setDifficulty} />
+        <SeriesModeField />
         <fieldset className="field">
           <legend>Aufgabentypen</legend>
           <div className="chips">

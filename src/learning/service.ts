@@ -27,8 +27,29 @@ export async function recordAnswer(args: {
   if (args.score < 0.5 && args.ms < 2500) detail.fast = true; // schnell, aber falsch (geraten?)
   if (args.score >= 0.75 && args.slowMs && args.ms > args.slowMs) detail.slow = true; // richtig, aber langsam
   if (args.streets?.length) detail.streets = args.streets;
+  if (args.slowMs) detail.slowMs = args.slowMs; // für eine spätere Neuberechnung des Lernstands
   await addAttempt({ ts: now, kind: args.kind, itemId: args.id, module: args.module, score: args.score, ms: args.ms, detail, district: args.district });
   return next;
+}
+
+/** Standard-Zeitgrenze je Modul für ältere Antworten ohne gespeicherte Grenze */
+export function defaultSlowMs(module: Attempt['module']): number {
+  return module === 'route' ? 240000 : module === 'simulation' ? 120000 : 20000;
+}
+
+/**
+ * Lernstand eines Lernobjekts vollständig aus seinen (gültigen) Antworten neu berechnen.
+ * Wird nach Korrekturen verwendet, damit eine falsche Zuordnung keinen dauerhaften Einfluss behält.
+ */
+export function replayItem(id: string, attempts: Attempt[], meta: { kind: ItemKind; ref: string; label: string; district?: string }): LearnItem | null {
+  const list = attempts.filter((a) => a.itemId === id && !(a.detail as { void?: boolean } | undefined)?.void).sort((a, b) => a.ts - b.ts);
+  if (!list.length) return null;
+  let it = newItem(id, meta.kind, meta.ref, meta.label, meta.district, list[0].ts);
+  for (const a of list) {
+    const d = (a.detail ?? {}) as { slowMs?: number; error?: string };
+    it = review(it, { score: a.score, ms: a.ms, slowMs: d.slowMs ?? defaultSlowMs(a.module), errorType: a.score < 0.5 ? d.error : undefined, now: a.ts });
+  }
+  return { ...it, label: meta.label, district: meta.district };
 }
 
 export async function itemMap(kind?: ItemKind): Promise<Map<string, LearnItem>> {

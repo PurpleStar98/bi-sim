@@ -21,6 +21,10 @@ export interface Settings {
   dailyFromStart: boolean; // Routen im Tagestraining ab eigenem Startpunkt
   undoDelay: number; // Bedenkzeit vor der Auswertung in ms (0 = aus)
   labelKnown: boolean; // gefestigte Straßen auf Trainingskarten beschriften
+  /** Aufgabenserien: Lösung sofort nach jeder Antwort oder erst am Ende (Antworten bis dahin änderbar) */
+  seriesFeedback: 'sofort' | 'ende';
+  /** Tipps während der Aufgaben anbieten */
+  tipsEnabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -42,6 +46,8 @@ export const DEFAULT_SETTINGS: Settings = {
   dailyFromStart: false,
   undoDelay: 2500,
   labelKnown: true,
+  seriesFeedback: 'sofort',
+  tipsEnabled: true,
 };
 
 interface Ctx {

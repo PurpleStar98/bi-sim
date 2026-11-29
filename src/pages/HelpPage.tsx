@@ -16,6 +16,10 @@ export function HelpPage() {
           <li><strong>Trainingsgebiete</strong>: Bezirke kombinieren oder einen eigenen Umriss ziehen; das gewählte Gebiet gilt für alle Trainings.</li>
           <li><strong>Kreuzungen</strong> und <strong>Stadtbezirke</strong>: gezieltes Training des Straßennetzes.</li>
           <li>Kartenausrichtung unten links: „N oben“, „Richtung oben“ oder „Drehen“ (zwei Finger). Der Kompass oben rechts stellt Norden wieder her.</li>
+          <li><strong>Karte maximieren</strong>: Schaltfläche mit den vier Ecken unter dem Zoom (oder Zurück-Taste/Esc zum Verkleinern) – Aufgabe und Eingaben bleiben erhalten.</li>
+          <li><strong>Tipps</strong> (💡): gestufte Hilfen je Aufgabe, jeder Tipp kostet 10–25 % (höchstens 50 %). Mit Tipp gelöst zählt nicht als „gefestigt“.</li>
+          <li><strong>Zurückblättern</strong>: ‹ 1 2 3 › über der Frage. Bei „Auswertung am Ende“ (Start-Einstellungen) bleiben Antworten bis zur Auswertung änderbar.</li>
+          <li><strong>Straßenfoto falsch zugeordnet?</strong> Nach der Aufgabe „Korrigieren“ oder unter Einstellungen → „Straßenfotos prüfen“.</li>
         </ol>
       </Card>
       <Card title="Datenquelle">
@@ -50,7 +54,8 @@ export function HelpPage() {
           <li><strong>Geobasis NRW</strong> (www.wmts.nrw.de): Luftbilder (Digitale Orthophotos), kostenlos, ohne Schlüssel, Lizenz „Datenlizenz Deutschland – Zero“. Abgerufen werden die angesehenen Bildausschnitte.</li>
           <li><strong>Panoramax</strong> (api.panoramax.xyz) – für Straßenfotos ohne Token: freie Fotos (CC BY-SA), in Bielefeld bisher wenige. Beim Suchen wird der Kartenausschnitt bzw. Startort übertragen.</li>
           <li><strong>OpenFreeMap</strong> (tiles.openfreemap.org): Hintergrundkarte, kostenlos, ohne Schlüssel. Beim Laden werden Kartenausschnitte abgefragt (dabei sieht der Dienst deine IP-Adresse). Abschaltbar über „Offline-Karte“.</li>
-          <li><strong>Mapillary</strong> (graph.mapillary.com) – nur wenn du einen Token einträgst: Straßenbilder für die Simulation, kostenlos, Bilder unter CC BY-SA.</li>
+          <li><strong>Mapillary</strong> (graph.mapillary.com) – nur wenn du einen Token einträgst: Straßenbilder für die Simulation, kostenlos, Bilder unter CC BY-SA. Verwendet werden nur Bilder mit berechneter Blickrichtung (keine 360°-Panoramen).</li>
+          <li><strong>Straße des Tages</strong>: Namensherkunft aus OpenStreetMap (name:etymology) und Wikidata (CC0), einmalig beim Erstellen der App abgerufen und mitgeliefert – die App selbst fragt Wikidata nicht ab.</li>
           <li>Routing, Map-Matching, Bewertung und Lernsystem laufen vollständig auf deinem Gerät. Es gibt keinen BI-SIM-Server und kein Konto.</li>
         </ul>
       </Card>

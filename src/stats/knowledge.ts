@@ -13,6 +13,8 @@
  *  5. Gesamtkenntnis: gewichteter Mittelwert der Kompetenzen; grün nur mit Belegen aus mind. 2 Kompetenzen
  *     (ein gutes Straßenquiz allein ist keine umfassende Ortskenntnis).
  *  Ohne Belege: grau ("untrainiert") – fehlende Daten gelten nie als schlechte Kenntnis.
+ *  6. Tipps: Antworten mit Tipp zählen mit ihrem (reduzierten) Ergebnis, aber nicht als „richtig an einem Tag“;
+ *     war die letzte Antwort nur mit Tipp richtig, höchstens gelb („gefestigt“ heißt selbstständig gelöst).
  */
 import type { Dataset } from '../data/dataset';
 import { isDue, type LearnItem } from '../learning/srs';
@@ -52,6 +54,9 @@ export interface Evidence {
   scores: number[]; // chronologisch
   modules: Set<string>;
   errors: Record<string, number>;
+  /** Antworten, die nur mit Tipp gelöst wurden */
+  tipped: number;
+  lastTipped: boolean;
 }
 
 export interface Estimate {
@@ -129,7 +134,7 @@ export class StreetResolver {
 }
 
 function emptyEvidence(): Evidence {
-  return { n: 0, wsum: 0, wscore: 0, days: new Set(), last: 0, scores: [], modules: new Set(), errors: {} };
+  return { n: 0, wsum: 0, wscore: 0, days: new Set(), last: 0, scores: [], modules: new Set(), errors: {}, tipped: 0, lastTipped: false };
 }
 
 export function addEvidence(e: Evidence, a: Attempt, now: number) {
@@ -138,8 +143,14 @@ export function addEvidence(e: Evidence, a: Attempt, now: number) {
   e.n++;
   e.wsum += w;
   e.wscore += w * a.score;
-  if (a.score >= 0.7) e.days.add(dayKey(a.ts));
-  if (a.ts >= e.last) e.last = a.ts;
+  const tipped = typeof (a.detail as { tipCost?: number } | undefined)?.tipCost === 'number' && (a.detail as { tipCost: number }).tipCost > 0;
+  // Nur selbstständig gelöste Antworten zählen als „richtig an diesem Tag“
+  if (a.score >= 0.7 && !tipped) e.days.add(dayKey(a.ts));
+  if (tipped) e.tipped++;
+  if (a.ts >= e.last) {
+    e.last = a.ts;
+    e.lastTipped = tipped;
+  }
   e.scores.push(a.score);
   e.modules.add(a.module);
   const d = a.detail as { error?: string; fast?: boolean; slow?: boolean } | undefined;
@@ -185,6 +196,10 @@ export function estimate(e: Evidence | undefined, now = Date.now()): Estimate {
   if (lastScore < 0.5) {
     level = capLevel(level, 'orange');
     notes.push('letzte Antwort falsch');
+  }
+  if (e.lastTipped) {
+    level = capLevel(level, 'gelb');
+    notes.push('zuletzt nur mit Tipp gelöst');
   }
   if (now - e.last > 90 * DAY) {
     level = capLevel(level, 'gelb');

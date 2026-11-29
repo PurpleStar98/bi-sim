@@ -105,7 +105,10 @@ export interface SimStart {
   forward: boolean; // Bewegung von edge.from nach edge.to
   street: Street;
   aheadNode: number;
+  /** 'bild': Blickrichtung des Fotos (berechnet), 'strasse': simulierte Fahrtrichtung entlang der Straße */
   headingSource: 'strasse' | 'bild';
+  /** Abweichung der Kamera von der Straßenachse in Grad (nur bei Fotos) */
+  imageDeviation?: number;
 }
 
 export function headingOnEdge(e: Edge, along: number, forward: boolean): number {

@@ -9,6 +9,7 @@ import { Page } from '../components/Layout';
 import { ERROR_LABEL } from '../learning/quiz';
 import { AreaSelect, useArea } from '../components/AreaSelect';
 import { HeatPreview } from '../components/HeatPreview';
+import { StreetOfDay } from '../components/StreetOfDay';
 
 const MODULE_LABEL: Record<string, string> = { quiz: 'Straßenquiz', kreuzung: 'Kreuzungstraining', route: 'Routenplanung', simulation: 'Simulation', stadtteil: 'Stadtbezirk', training: 'Tagestraining' };
 
@@ -50,6 +51,7 @@ export function Dashboard() {
         </div>
       )}
       <HeatPreview ds={ds} area={area} />
+      <StreetOfDay ds={ds} />
       <div className="stat-grid">
         <Stat label="Straßen trainiert" value={ov.trained} sub={`von ${ov.totalStreets}`} />
         <Stat label="Wiederholabstand ≥ 21 Tage" value={ov.secure} />

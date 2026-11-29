@@ -9,6 +9,7 @@ import { streetEstimate } from '../stats/knowledge';
 import { simStageFor } from '../learning/planner';
 import { ErrorBox, Loading, pct, Segmented } from '../components/ui';
 import { Page } from '../components/Layout';
+import { SeriesModeField } from '../components/SeriesModeField';
 import { AreaSelect, useArea } from '../components/AreaSelect';
 import { StartSelect, useChosenStart } from '../components/StartSelect';
 
@@ -20,12 +21,14 @@ export function SimulationPage() {
   const { key: areaKey, area, setKey: setAreaKey } = useArea(ds);
   const { model } = useKnowledge(ds);
   const chosen = useChosenStart(ds);
-  const fixedStart = useMemo(() => (chosen ? { node: chosen.node, label: chosen.sp.name } : null), [chosen?.node, chosen?.sp.name]);
+  const fixedStart = useMemo(() => (chosen ? { node: chosen.node, label: chosen.sp.name, street: chosen.street } : null), [chosen?.node, chosen?.sp.name, chosen?.street]);
   const [withRoute, setWithRoute] = useState(true);
   const hasToken = /^MLY\|/.test(settings.mapillaryToken.trim());
   const [useSV, setUseSV] = useState(settings.photoSource !== 'none');
   const [running, setRunning] = useState<{ n: number; stage: number } | null>(null);
   const [result, setResult] = useState<Record<string, number> | null>(null);
+  /** Einzelaufgaben-Folge (Stufe 1–3): Ergebnisse der bisherigen Aufgaben dieser Runde */
+  const [units, setUnits] = useState<{ stage: number; avg: number; scores: Record<string, number> }[]>([]);
   const [helpSel, setHelpSel] = useState<'auto' | Help>('auto');
 
   const info = useMemo(() => {
@@ -44,10 +47,35 @@ export function SimulationPage() {
   const help = helpSel === 'auto' ? info.autoHelp : helpSel;
   if (running && !result) {
     if (running.stage === 0) return <SimulationRunner key={running.n} ds={ds} area={area} withRoute={withRoute} useStreetView={useSV} onDone={(s) => setResult(s)} />;
-    return <SimStageRunner key={running.n} ds={ds} stage={running.stage} area={area} help={help} useStreetView={useSV} fixedStart={running.stage >= 4 ? fixedStart : null} onDone={(_v, s) => setResult(s ?? {})} />;
+    const single = running.stage <= 3;
+    return (
+      <SimStageRunner
+        key={running.n}
+        ds={ds}
+        stage={running.stage}
+        area={area}
+        help={help}
+        useStreetView={useSV}
+        fixedStart={running.stage >= 4 ? fixedStart : null}
+        onDone={(v, s) => {
+          if (single && v !== null) setUnits((u) => [...u, { stage: running.stage, avg: v, scores: s ?? {} }]);
+          setResult(s ?? {});
+        }}
+        onNext={
+          single
+            ? (v, s) => {
+                // Einzelaufgabe abgeschlossen: direkt die nächste Aufgabe derselben Stufe
+                if (v !== null) setUnits((u) => [...u, { stage: running.stage, avg: v, scores: s ?? {} }]);
+                setRunning((r) => ({ n: (r?.n ?? 0) + 1, stage: running.stage }));
+              }
+            : undefined
+        }
+      />
+    );
   }
   const start = (stage: number) => {
     setResult(null);
+    setUnits([]);
     setRunning((r) => ({ n: (r?.n ?? 0) + 1, stage }));
   };
   return (
@@ -55,6 +83,11 @@ export function SimulationPage() {
       {result && (
         <div className="card summary" data-testid="sim-summary">
           <h2>Ergebnis</h2>
+          {units.length > 1 && (
+            <p data-testid="sim-units">
+              {units.length} Aufgaben · Ø {pct(units.reduce((a, u) => a + u.avg, 0) / units.length)} – zuletzt:
+            </p>
+          )}
           <table className="table">
             <tbody>
               {Object.entries(result).map(([k, v]) => (
@@ -66,8 +99,8 @@ export function SimulationPage() {
             </tbody>
           </table>
           {running && (
-            <button type="button" className="btn primary" onClick={() => start(running.stage)}>
-              Gleiche Stufe nochmal
+            <button type="button" className="btn primary" onClick={() => start(running.stage)} data-testid="sim-again">
+              {running.stage <= 3 && running.stage > 0 ? 'Weitere Aufgaben dieser Stufe' : 'Gleiche Stufe nochmal'}
             </button>
           )}
         </div>
@@ -75,6 +108,7 @@ export function SimulationPage() {
       <div className="card form">
         <AreaSelect ds={ds} value={areaKey} onChange={setAreaKey} />
         <StartSelect note="Gilt für Stufe 4–7 (Strecken und Route im Kopf). Stufe 1–3 brauchen einen unbekannten Ort." />
+        <SeriesModeField />
         <div className="field">
           <span>Hilfestellung bei Straßennamen</span>
           <Segmented<'auto' | Help>

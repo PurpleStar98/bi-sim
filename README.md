@@ -1,6 +1,6 @@
 # BI-SIM – Bielefeld Orientation Simulator
 
-**Version 0.3.2** – neu: Rückgängig mit kurzer Bedenkzeit statt Doppelbestätigung, Beschriftung sicher bekannter Straßen, Luftbild überall wählbar, Zeichnen mit einem Finger (zwei Finger bewegen die Karte) und Live-Erkennung, Zwischenpunkte ohne Lösungsvorschau, markierte Schnittpunkte, gleichnamige Straßen auffindbar, Ortskenntnis-Karte auf der Startseite, Fotos passend zur Fahrtrichtung. Version 0.3.1: eigene Startpunkte. Version 0.3: Ortskenntnis-Karte (Heatmap) mit Kompetenzen, adaptives Tagestraining mit Begründungen, Fokus-Training, 7 Simulationsstufen (inkl. Streckenverfolgung und Route im Kopf), neue Aufgaben zum Netzverständnis, Routenvergleich, Kompetenzprofil. Details: [docs/ENTWICKLUNG-v0.3.md](docs/ENTWICKLUNG-v0.3.md).
+**Version 0.4.0** – neu: Himmelsrichtung korrekt aus der berechneten Blickrichtung der Fotos (Panoramen und ungeprüfte Kompasswerte ausgeschlossen), Korrektur falsch zugeordneter Straßenfotos mit nachvollziehbarer Neubewertung, gestufte Tipps mit Gewichtung, „Weiß nicht“ differenziert, Straße des Tages, Orientierung auf der Karte als Einzelaufgaben, Startstraße je Startpunkt für „Route im Kopf“, Kartenvergleich bei falsch eingegebenen Straßennamen, Kartenmaximierung, Zurückblättern in Aufgabenserien (optional Auswertung am Ende). Details: [docs/ENTWICKLUNG-v0.4.md](docs/ENTWICKLUNG-v0.4.md). Version 0.3.2: Rückgängig mit kurzer Bedenkzeit statt Doppelbestätigung, Beschriftung sicher bekannter Straßen, Luftbild überall wählbar, Zeichnen mit einem Finger (zwei Finger bewegen die Karte) und Live-Erkennung, Zwischenpunkte ohne Lösungsvorschau, markierte Schnittpunkte, gleichnamige Straßen auffindbar, Ortskenntnis-Karte auf der Startseite, Fotos passend zur Fahrtrichtung. Version 0.3.1: eigene Startpunkte. Version 0.3: Ortskenntnis-Karte (Heatmap) mit Kompetenzen, adaptives Tagestraining mit Begründungen, Fokus-Training, 7 Simulationsstufen (inkl. Streckenverfolgung und Route im Kopf), neue Aufgaben zum Netzverständnis, Routenvergleich, Kompetenzprofil. Details: [docs/ENTWICKLUNG-v0.3.md](docs/ENTWICKLUNG-v0.3.md).
 
 BI-SIM ist ein persönliches Trainingsprogramm, mit dem du Bielefeld so kennenlernst, dass du Straßen, Kreuzungen, Stadtbezirke und Routen zunehmend ohne Navigation einordnen kannst. Es läuft als **Web-App im Browser** und lässt sich auf Android wie eine normale App installieren (Progressive Web App, „PWA“). Es gibt **kein Konto, keinen Server und keine Kosten**.
 
@@ -8,7 +8,7 @@ BI-SIM ist ein persönliches Trainingsprogramm, mit dem du Bielefeld so kennenle
 
 ---
 
-## Was kann BI-SIM? (Stand v0.3)
+## Was kann BI-SIM? (Stand v0.4)
 
 | Bereich | Was du tust | Status |
 |---|---|---|
@@ -109,6 +109,9 @@ Nach einem Daten-Update bleiben Lernstände erhalten, solange Straßenname und u
 * **Route:** Zeichnungen werden per **Map-Matching** (Hidden-Markov-Modell nach Newson & Krumm, Viterbi-Algorithmus) auf reale Straßenabschnitte übertragen – nie als Luftlinie. Verglichen wird mit der schnellsten, der kürzesten und weiteren plausiblen Routen (Alternativen über Strafkosten-Verfahren). Bewertet werden: Start/Ziel erreicht, zusammenhängend, Umwegfaktor, Fahrten gegen Einbahnstraßen, für Kfz gesperrte Wege. Wenn > 25 % der Zeichnung neben Straßen liegen, gibt es **bewusst keine Bewertung**.
 * **Routing-Entscheidung:** OSRM, GraphHopper und Valhalla wurden geprüft. Für einen persönlichen MVP bräuchten sie einen eigenen Server oder kostenpflichtige APIs (die öffentlichen Demo-Server sind nicht für Apps freigegeben). Bielefelds Netz ist mit ~15.000 Abschnitten klein genug, dass Routing, Alternativrouten und Map-Matching **direkt im Browser** laufen – schnell, offline, kostenlos.
 * **Fahrbarkeit:** Das Pkw-Routing ist abbiegegenau: Einbahnstraßen, die in OSM erfassten **Abbiegeverbote** (298 Regeln mit Knoten als Bezugspunkt; Regeln über ganze Wegstücke werden übersprungen), **kein Wenden** außer in Sackgassen, Zeitzuschlag fürs Abbiegen (links mehr als rechts). In der Simulation beginnt die Route in der aktuellen Fahrtrichtung. Eigene Routen werden auf dieselben Punkte geprüft („Abbiegeverbot missachtet“, „Wenden auf …“). Fahrzeiten bleiben Schätzungen.
+* **Himmelsrichtung (Simulation):** Referenz ist die **berechnete Blickrichtung** des Fotos (Mapillary `computed_compass_angle` bzw. Panoramax `view:azimuth`); reine Gerätekompass-Werte (oft 0°) und 360°-Panoramen werden nie verwendet. Ohne Foto ist die simulierte Fahrtrichtung (Pfeil) die Referenz. Acht Sektoren zu 45°, richtiger Sektor 100 %, Nachbarsektor 50 %; liegt die wahre Richtung ≤ 7,5° an einer Sektorgrenze, zählen beide Nachbarn als richtig. Aufgabe, Pfeil, FR-Hinweis und Rückmeldung nutzen denselben Wert.
+* **Tipps:** gestuft und je Aufgabentyp automatisch aus den Geodaten erzeugt (Bezirk/Lage → Zusammenhang im Netz → Eingrenzung auf der Karte → Namensfragmente bzw. Antworten ausblenden). Jeder Tipp kostet 10–25 %, zusammen höchstens 50 %. Mit Tipp gelöste Antworten zählen nicht als „richtig an einem Tag“; war die letzte Antwort nur mit Tipp richtig, ist die Stufe höchstens „mittel“.
+* **Bildkorrekturen:** Ein falsch zugeordnetes Foto kann korrigiert werden (Ort, Straße, Blickrichtung, „nicht mehr verwenden“). Betroffene Lernereignisse werden nach festen Regeln neu bewertet (Ursprungsstand bleibt in `detail.corrBase` erhalten, Korrekturen sind rücknehmbar), der Lernstand der betroffenen Objekte wird vollständig aus den Antworten neu berechnet – ohne doppelte Lernereignisse.
 * **Wiederholungssystem:** SM-2-ähnlich (wie Anki). Ausführlich erklärt in der App unter „Fortschritt“. Kurz: Genauigkeit → Note 0–5 (langsam = eine Note schlechter) → bei Fehlern Wiederholung nach 10 Minuten, sonst 1 Tag → 3 Tage → × Leichtigkeitsfaktor. Gespeichert werden Versuche, richtig/falsch, Reaktionszeit, Genauigkeit, Schwierigkeit, Fehlermuster, nächste Wiederholung, Status (Neu/Lernend/Gefestigt/Sicher).
 
 ## 5. Datenspeicherung, Backup
@@ -126,6 +129,7 @@ Nach einem Daten-Update bleiben Lernstände erhalten, solange Straßenname und u
 | **Panoramax** (`api.panoramax.xyz`) | freie Straßenfotos ohne Anmeldung (CC BY-SA), in Bielefeld bisher wenige | kostenlos | nein | Suchgebiet/Startort |
 | **Mapillary** (`graph.mapillary.com`) | Straßenbilder in der Simulation (optional) | kostenlos | ja, eigener Client-Token | ungefährer Trainingsort, Token |
 | **BBBike** (`download.bbbike.org`) | nur beim Daten-Update am PC | kostenlos | nein | – |
+| **Wikidata** (`www.wikidata.org`) | nur beim Daten-Update am PC (`npm run data:street-info`): Namensherkunft für „Straße des Tages“, wird mitgeliefert – die App fragt Wikidata nicht ab | kostenlos | nein | – |
 
 Es entstehen **keine Kosten**. Es werden keine personenbezogenen oder internen Daten verwendet – nur öffentliche OpenStreetMap-Daten und deine eigenen Trainingsdaten.
 
@@ -162,10 +166,10 @@ Aufbau (`src/`):
 
 | Ordner | Inhalt |
 |---|---|
-| `geo/` | Geometrie (Abstände, Projektion, Linien) |
+| `geo/` | Geometrie (Abstände, Projektion, Linien), Himmelsrichtungen (`heading.ts`) |
 | `data/` | Laden/Dekodieren der Datendateien, räumlicher Index |
 | `routing/` | Graph, Dijkstra, Alternativrouten, Map-Matching, Routenbewertung, Abschnittsauswahl |
-| `learning/` | Wiederholungssystem, Quiz-Auswahl und -Bewertung, Speichern von Antworten |
+| `learning/` | Wiederholungssystem, Quiz-Auswahl und -Bewertung, Speichern von Antworten, Tipps, Namenszuordnung, Bildkorrekturen, Straße des Tages |
 | `tasks/` | Aufgabengeneratoren (Kreuzungen, Zusammenhänge, Routen, Simulationsstart) |
 | `storage/` | IndexedDB, Backup/Import |
 | `stats/` | Kennzahlen für Übersicht und Fortschritt |

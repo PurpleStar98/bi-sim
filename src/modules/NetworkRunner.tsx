@@ -3,16 +3,22 @@ import type { Dataset } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
 import { bboxOf, formatDistance, haversine, type LngLat } from '../geo/geo';
 import { scoreFromDistance } from '../learning/quiz';
-import { scoreNames } from '../learning/names';
+import { namesMatch, scoreNames } from '../learning/names';
 import { recordAnswer } from '../learning/service';
 import { useSessionLog, type RunSummary } from '../learning/session';
+import { compareNames, comparisonText, locateInput, type NameComparison } from '../learning/streetMatch';
+import { tipsEliminate, tipsLocate, tipsNameIntersection, tipsNameStreet, type Tip } from '../learning/tips';
 import { MapView, type MapHandle } from '../map/MapView';
+import { drawNameComparison, drawTips } from '../map/overlays';
 import { useOrientation } from '../map/useOrientation';
 import { errorTypeFor, scoreMulti, TASK_LABEL, type NetworkTask } from '../tasks/networkTasks';
 import { useSettings } from '../settings/settings';
 import { OrientationBar } from '../components/ui';
 import { NameInput } from '../components/NameInput';
 import { UndoBar, useDelayedCommit } from '../components/UndoBar';
+import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
+import { SubtaskNav, toneOfScore, useSeries, type SubStatus } from '../components/SubtaskNav';
+import { DontKnow, type GiveUp } from '../components/DontKnow';
 import { useKnownLabels } from '../map/useKnownLabels';
 
 interface Props {
@@ -25,46 +31,76 @@ interface Props {
 
 interface Result {
   score: number;
+  raw: number;
   chosen?: number;
   dist?: number;
-  nameResults?: { name: string; ok: boolean; input: string }[];
+  nameResults?: { name: string; ok: boolean }[];
+  /** falsch eingegebene Namen: eindeutig zugeordnet (Karte) oder transparent nicht zuordenbar */
+  wrongInputs?: { input: string; text: string }[];
+  cmps?: NameComparison[];
+  wrongStreets?: number[];
+  giveUp?: GiveUp;
+}
+interface Entry {
+  chosen?: number;
+  multi?: number[];
+  inputs?: string[];
+  tap?: LngLat;
+  mpp?: number;
+  ms?: number;
+  tipsN?: number;
+  res?: Result;
+}
+
+function tipsFor(ds: Dataset, task: NetworkTask): Tip[] {
+  if (task.mode === 'choice') return tipsEliminate(task.options, task.key);
+  if (task.mode === 'multi') return tipsEliminate(task.options, task.key, 0.1).map((t) => ({ ...t, text: t.text.replace('falsche Antwort wurde ausgeblendet', 'nicht zutreffende Straße wurde ausgeblendet') }));
+  if (task.mode === 'tap') return task.targets[0] ? tipsLocate(ds, task.targets[0], task.key) : [];
+  if (task.names.length === 1) {
+    const st = task.revealStreets.map((i) => ds.streets[i]).find((s) => s.name === task.names[0]);
+    const others = task.revealStreets.map((i) => ds.streets[i].name).filter((n) => n !== task.names[0]);
+    return st ? tipsNameStreet(ds, st, { at: task.focusPoint, exclude: others }) : [];
+  }
+  return task.focusPoint ? tipsNameIntersection(ds, task.names, task.focusPoint) : [];
 }
 
 export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
   const { settings, update } = useSettings();
-  const [idx, setIdx] = useState(0);
+  const [mode] = useState(settings.seriesFeedback);
+  const series = useSeries<Entry>(tasks.length, mode);
+  const { idx, entries } = series;
   const [handle, setHandle] = useState<MapHandle | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
-  const [inputs, setInputs] = useState<string[]>([]);
-  const [multi, setMulti] = useState<Set<number>>(new Set());
   const [pendingChoice, setPendingChoice] = useState<number | null>(null);
   const pendingCtl = useDelayedCommit();
   const task = tasks[idx];
-  // bekannte Straßen beschriften – außer den Straßen, um die es in der Aufgabe geht
+  const entry = entries[idx] ?? {};
+  const res = entry.res;
+  const locked = !!res || series.evaluated;
   const exclude = useMemo(() => new Set(task ? [...task.revealStreets, ...task.focusStreets, ...(task.subject ?? []), ...('options' in task ? task.options.flatMap((o) => o.streets ?? []) : [])] : []), [task]);
   const labels = useKnownLabels(ds, exclude);
-  // Luftbild standardmäßig bei Aufgaben an einer Kreuzung
   const [imagery, setImagery] = useState(settings.imagery);
-  const results = useRef<RunSummary['results']>([]);
-  const t0 = useRef(performance.now());
+  const shownAt = useRef<number[]>([]);
+  const evaluating = useRef(new Set<number>());
+  const done = useRef(false);
   const session = useSessionLog('kreuzung');
   const orient = useOrientation(handle, null);
   const allNames = useMemo(() => [...new Set(ds.streets.map((s) => s.name))].sort((a, b) => a.localeCompare(b, 'de')), [ds]);
+  const tipList = useMemo(() => (task && settings.tipsEnabled ? tipsFor(ds, task) : []), [ds, task, settings.tipsEnabled]);
+  const tips = makeTipsCtl(tipList, entry.tipsN ?? 0, (n) => series.patch(idx, { tipsN: n }), locked);
+  const removed = new Set(tips.used.flatMap((t) => t.removeOptions ?? []));
+  const inputs = entry.inputs ?? (task?.mode === 'name' ? task.names.map(() => '') : []);
+  const multi = new Set(entry.multi ?? []);
 
-  // Eingaben nur bei neuer Aufgabe zurücksetzen (nicht, wenn die Karte nachträglich fertig lädt)
   useEffect(() => {
-    if (!task) return;
+    if (shownAt.current[idx] === undefined) shownAt.current[idx] = performance.now();
     setImagery(settings.imagery);
-    setInputs(task.mode === 'name' ? task.names.map(() => '') : []);
-    setMulti(new Set());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task]);
+  }, [idx]);
 
   // Frage darstellen
-  useEffect(() => {
+  const drawQuestion = useCallback(() => {
     if (!handle || !task) return;
     handle.clear();
-    t0.current = performance.now();
     if (task.mode === 'name') {
       if (task.highlight) handle.setLines('focus', [{ coords: [task.highlight], color: '#ff7a1a', width: 7, casing: true }]);
       else handle.setPoints('focus', [{ p: task.focusPoint!, color: '#ff7a1a', radius: 8 }]);
@@ -83,15 +119,16 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
     } else {
       handle.fit(area ? area.bbox : ds.meta.bbox, { padding: 20, duration: 0 });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handle, task, ds]);
+  }, [handle, task, ds, area]);
 
   const reveal = useCallback(
-    (chosen?: number, tap?: LngLat) => {
+    (r: Result, e: Entry) => {
       if (!handle || !task) return;
+      handle.clear();
       const streets = [...new Set(task.revealStreets)];
+      const chosenM = new Set(e.multi ?? []);
       const correctSet = new Set(task.mode === 'choice' || task.mode === 'multi' ? task.options.filter((o) => o.correct).flatMap((o) => o.streets ?? []) : task.revealStreets);
-      const chosenSet = new Set(task.mode === 'choice' && chosen !== undefined ? (task.options[chosen].streets ?? []) : task.mode === 'multi' ? task.options.filter((o, i) => multi.has(i) && !o.correct).flatMap((o) => o.streets ?? []) : []);
+      const chosenSet = new Set(task.mode === 'choice' && r.chosen !== undefined ? (task.options[r.chosen].streets ?? []) : task.mode === 'multi' ? task.options.filter((o, i) => chosenM.has(i) && !o.correct).flatMap((o) => o.streets ?? []) : []);
       const lines = streets.map((i) => ({
         coords: ds.streetLines(ds.streets[i]),
         color: correctSet.has(i) ? '#2f9e44' : chosenSet.has(i) ? '#e03131' : task.focusStreets.includes(i) ? '#e8590c' : '#868e96',
@@ -103,75 +140,175 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
       const set = new Set(streets);
       const cross = ds.intersections.filter((it) => it.s.filter((x) => set.has(x)).length >= 2).slice(0, 60);
       handle.setPoints('cross', cross.map((it) => ({ p: ds.nodes[it.n], color: '#ffd43b', radius: 8, stroke: '#1b1f24' })));
-      // Beschriftung nahe der Kreuzung (bei Kreuzungsaufgaben) bzw. am Straßenmittelpunkt
       const labelPoint = (i: number): LngLat => {
         if (task.focusPoint) {
-          const arm = ds.adj[ds.intersections.find((x) => x.id === task.key.split(':')[1])?.n ?? -1]?.map((e) => ds.edges[e]).find((e) => e.street === i);
+          const arm = ds.adj[ds.intersections.find((x) => x.id === task.key.split(':')[1])?.n ?? -1]?.map((ed) => ds.edges[ed]).find((ed) => ed.street === i);
           if (arm) return arm.coords[Math.min(arm.coords.length - 1, Math.max(1, Math.floor(arm.coords.length / 3)))];
         }
         return ds.streets[i].c;
       };
       handle.setLabels('reveal', streets.map((i) => ({ p: labelPoint(i), text: ds.streets[i].name, tone: correctSet.has(i) ? 'ok' : chosenSet.has(i) ? 'bad' : 'neutral' })));
-      if (task.mode === 'name') return; // Ausschnitt beibehalten (nah an der Kreuzung)
       const pts: LngLat[] = lines.flatMap((l) => l.coords.flat());
+      // falsch eingegebener Name: eigene Antwort (rot gestrichelt) neben der Lösung, gemeinsamer Ausschnitt
+      if (r.cmps?.length) {
+        drawNameComparison(handle, ds, r.cmps, task.focusPoint ? [task.focusPoint] : []);
+        return;
+      }
+      if (r.wrongStreets?.length) {
+        handle.setLines('wrong-in', [{ coords: r.wrongStreets.flatMap((i) => ds.streetLines(ds.streets[i])), color: '#e03131', width: 5, dash: [2, 1.2], casing: true }]);
+        handle.setLabels('wrong-in', r.wrongStreets.map((i) => ({ p: ds.streets[i].c, text: `deine Antwort: ${ds.streets[i].name}`, tone: 'bad' as const })));
+        pts.push(...r.wrongStreets.flatMap((i) => ds.streetLines(ds.streets[i]).flat()));
+      } else if (task.mode === 'name') return; // Ausschnitt beibehalten (nah an der Kreuzung)
       if (task.mode === 'tap') {
         handle.setPoints('targets', task.targets.map((p) => ({ p, color: '#2f9e44', radius: 9 })));
-        if (tap) {
-          handle.setPoints('tap', [{ p: tap, color: '#e8590c', radius: 7 }]);
-          pts.push(tap);
+        if (e.tap) {
+          handle.setPoints('tap', [{ p: e.tap, color: '#e8590c', radius: 7 }]);
+          pts.push(e.tap);
         }
       }
       if (task.focusPoint) pts.push(task.focusPoint);
       handle.fit(bboxOf(pts), { padding: 40, maxZoom: 16, sheet: true });
     },
-    [handle, task, ds, multi],
+    [handle, task, ds],
   );
 
-  const answer = async (r: Result, tap?: LngLat) => {
-    if (!task || result) return;
-    const ms = performance.now() - t0.current;
-    await recordAnswer({ id: task.key, kind: task.kind, ref: task.key, label: task.label, district: task.district, module: 'kreuzung', score: r.score, ms, slowMs: task.mode === 'name' ? 40000 : 20000, errorType: r.score < 0.5 ? errorTypeFor(task.type) : undefined, detail: { type: task.type }, streets: (task.subject ?? (task.mode === 'choice' ? [task.revealStreets[0], ...task.options.filter((o) => o.correct).flatMap((o) => o.streets ?? [])] : task.revealStreets)).map((i) => ds.streets[i].id) });
-    session.log(r.score, ms);
-    results.current.push({ label: task.label, score: r.score, detail: TASK_LABEL[task.type] });
-    setResult(r);
-    reveal(r.chosen, tap);
+  // Darstellung je Unteraufgabe (auch beim Zurückblättern)
+  const resKey = res ? 1 : 0;
+  useEffect(() => {
+    if (!handle || !task) return;
+    if (res) reveal(res, entry);
+    else {
+      drawQuestion();
+      if (entry.tap) handle.setPoints('answer', [{ p: entry.tap, color: '#1c7ed6', radius: 8 }]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handle, idx, resKey]);
+
+  useEffect(() => {
+    if (!handle || res) return;
+    drawTips(handle, ds, tips.used);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handle, idx, tips.n, resKey]);
+
+  /** Bewertung einer Unteraufgabe aus der gespeicherten Antwort */
+  const scoreEntry = (t: NetworkTask, e: Entry, giveUp?: GiveUp): Omit<Result, 'raw'> => {
+    if (giveUp) return { score: 0, giveUp, nameResults: t.mode === 'name' ? t.names.map((n) => ({ name: n, ok: false })) : undefined };
+    if (t.mode === 'choice') return { score: e.chosen !== undefined && t.options[e.chosen]?.correct ? 1 : 0, chosen: e.chosen };
+    if (t.mode === 'multi') return { score: scoreMulti(t.options, new Set(e.multi ?? [])) };
+    if (t.mode === 'tap') {
+      if (!e.tap) return { score: 0 };
+      const d = Math.min(...t.targets.map((x) => haversine(x, e.tap!)));
+      const tol = Math.max(40, Math.min(90, (e.mpp ?? 3) * 12));
+      return { score: scoreFromDistance(d, tol), dist: d };
+    }
+    const ins = e.inputs ?? [];
+    const { score, correct } = scoreNames(ins, t.names);
+    const nameResults = t.names.map((n, i) => ({ name: n, ok: correct[i] }));
+    // Eingaben, die zu keinem gesuchten Namen passen: – falls eindeutig zuordenbar – auf der Karte zeigen
+    const wrong = ins.map((x) => x.trim()).filter((x) => x && !t.names.some((n) => namesMatch(x, n)));
+    const wrongInputs: { input: string; text: string }[] = [];
+    const cmps: NameComparison[] = [];
+    const wrongStreets: number[] = [];
+    if (t.names.length === 1) {
+      const st = t.revealStreets.map((i) => ds.streets[i]).find((s) => s.name === t.names[0]);
+      for (const w of wrong) {
+        if (!st) break;
+        const c = compareNames(ds, w, st);
+        wrongInputs.push({ input: w, text: comparisonText(ds, c, formatDistance) });
+        if (c.shown) cmps.push(c);
+      }
+    } else {
+      for (const w of wrong) {
+        const l = t.focusPoint ? locateInput(ds, w, t.focusPoint) : null;
+        if (l?.shown) {
+          wrongStreets.push(l.shown.idx);
+          wrongInputs.push({ input: w, text: `„${l.shown.name}“ liegt ca. ${formatDistance(l.dist!)} von dieser Kreuzung entfernt.` });
+        } else wrongInputs.push({ input: w, text: l?.resolution.status === 'ambiguous' ? `„${w}“ passt zu mehreren Straßennamen – keine eindeutige Zuordnung, daher keine Kartenanzeige.` : `„${w}“ konnte keiner Bielefelder Straße eindeutig zugeordnet werden – daher keine Kartenanzeige.` });
+      }
+    }
+    return { score, nameResults, wrongInputs, cmps, wrongStreets };
+  };
+
+  const evaluate = async (i: number, e: Entry, giveUp?: GiveUp) => {
+    const t = tasks[i];
+    if (!t || entries[i]?.res || evaluating.current.has(i)) return;
+    evaluating.current.add(i);
+    const base = scoreEntry(t, e, giveUp);
+    const tc = makeTipsCtl(settings.tipsEnabled ? tipsFor(ds, t) : [], e.tipsN ?? 0, () => {});
+    const final = tc.apply(base.score);
+    const ms = e.ms ?? performance.now() - (shownAt.current[i] ?? performance.now());
+    await recordAnswer({
+      id: t.key, kind: t.kind, ref: t.key, label: t.label, district: t.district, module: 'kreuzung', score: final, ms, slowMs: t.mode === 'name' ? 40000 : 20000,
+      errorType: final < 0.5 ? (giveUp ?? errorTypeFor(t.type)) : undefined,
+      detail: { type: t.type, ...tc.detail(base.score), ...(giveUp ? { giveUp } : {}) },
+      streets: (t.subject ?? (t.mode === 'choice' ? [t.revealStreets[0], ...t.options.filter((o) => o.correct).flatMap((o) => o.streets ?? [])] : t.revealStreets)).map((k) => ds.streets[k].id),
+    });
+    session.log(final, ms);
+    series.patch(i, { ...e, res: { ...base, score: final, raw: base.score } });
+  };
+
+  /** Antwort übernehmen: sofort werten (Modus „sofort“) oder nur merken (Modus „ende“) */
+  const commit = (i: number, p: Partial<Entry>) => {
+    const e: Entry = { ...entries[i], ...p, ms: entries[i]?.ms ?? performance.now() - (shownAt.current[i] ?? performance.now()) };
+    series.patch(i, e);
+    if (mode === 'sofort') evaluate(i, e);
   };
 
   const onTap = (p: LngLat, mpp: number) => {
-    if (!task || task.mode !== 'tap' || result) return;
-    const d = Math.min(...task.targets.map((t) => haversine(t, p)));
-    const tol = Math.max(40, Math.min(90, mpp * 12));
+    if (!task || task.mode !== 'tap' || locked) return;
     handle?.setPoints('tap-pending', [{ p, color: '#fd7e14', radius: 9 }]);
+    const i = idx;
     pendingCtl.schedule('Stelle markiert', () => {
       handle?.clear('tap-pending');
-      answer({ score: scoreFromDistance(d, tol), dist: d }, p);
+      if (mode === 'ende') handle?.setPoints('answer', [{ p, color: '#1c7ed6', radius: 8 }]);
+      commit(i, { tap: p, mpp });
     }, () => handle?.clear('tap-pending'));
   };
-  const chooseOption = (i: number, score: number) => {
+  const chooseOption = (i: number) => {
+    if (mode === 'ende') {
+      commit(idx, { chosen: i });
+      return;
+    }
     setPendingChoice(i);
+    const k = idx;
     pendingCtl.schedule('Antwort gewählt', () => {
       setPendingChoice(null);
-      answer({ score, chosen: i });
+      commit(k, { chosen: i });
     }, () => setPendingChoice(null));
   };
 
-  const submitNames = () => {
-    if (!task || task.mode !== 'name') return;
-    const { score, correct } = scoreNames(inputs, task.names);
-    // welche Eingabe gehörte zu welchem Namen? (für die Anzeige)
-    answer({ score, nameResults: task.names.map((n, i) => ({ name: n, ok: correct[i], input: '' })) });
+  const finish = async () => {
+    if (done.current) return;
+    done.current = true;
+    await session.finish();
+    const r = tasks.map((t, i) => ({ t, r: entries[i]?.res })).filter((x) => x.r);
+    const results = r.map(({ t, r: rr }) => ({ label: t.label, score: rr!.score, detail: TASK_LABEL[t.type] }));
+    onDone({ count: results.length, avgScore: results.reduce((a, b) => a + b.score, 0) / Math.max(1, results.length), results });
   };
-
-  const next = async () => {
-    setResult(null);
-    if (idx + 1 >= tasks.length) {
-      await session.finish();
-      const r = results.current;
-      onDone({ count: r.length, avgScore: r.reduce((a, b) => a + b.score, 0) / Math.max(1, r.length), results: r });
-    } else setIdx(idx + 1);
+  const evaluateAll = async () => {
+    for (let i = 0; i <= series.frontier; i++) await evaluate(i, entries[i] ?? {});
+    series.setEvaluated(true);
+    series.go(0);
+  };
+  const next = () => {
+    if (series.isLast) {
+      if (mode === 'sofort' || series.evaluated) finish();
+      return;
+    }
+    series.advance();
   };
 
   if (!task) return <p className="muted">Für diese Auswahl konnten keine eindeutigen Aufgaben erzeugt werden.</p>;
+  const status: SubStatus[] = tasks.map((_t, i) => {
+    const e = entries[i];
+    if (e?.res) return toneOfScore(e.res.score);
+    const has = e && (e.chosen !== undefined || e.tap || (e.multi && e.multi.length) || (e.inputs && e.inputs.some((x) => x.trim())));
+    return has ? 'answered' : 'open';
+  });
+  const reviewing = mode === 'sofort' && idx < series.frontier;
+  const answeredCount = status.filter((s) => s !== 'open').length;
+  const showChoiceSel = mode === 'ende' ? entry.chosen : pendingChoice;
+  const multiFeedback = new Set(entry.multi ?? []);
   return (
     <div className={`trainer ${embedded ? 'embedded' : ''}`}>
       <div className="task-bar">
@@ -180,101 +317,161 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
             {idx + 1} / {tasks.length}
           </span>
           <span className="muted small">{TASK_LABEL[task.type]}</span>
+          <span className="grow" />
+          {!locked && <TipButton ctl={tips} />}
         </div>
+        <SubtaskNav count={tasks.length} current={idx} frontier={series.frontier} status={status} onGo={series.go} />
         <div className="task-q" data-testid="net-question">
           {task.question}
         </div>
-        {task.hint && !result && <div className="task-hint">{task.hint}</div>}
+        {task.hint && !res && <div className="task-hint">{task.hint}</div>}
+        {mode === 'ende' && !series.evaluated && <div className="task-hint">Auswertung am Ende · {answeredCount}/{tasks.length} beantwortet – Antworten bis dahin änderbar.</div>}
+        <TipList ctl={tips} />
       </div>
-      <MapView ds={ds} onReady={setHandle} onClick={onTap} allowRotate={orient.allowRotate} className="trainer-map" imagery={imagery} showDistricts={!imagery} streetLabels={result ? undefined : labels}>
+      <MapView ds={ds} onReady={setHandle} onClick={onTap} allowRotate={orient.allowRotate} className="trainer-map" imagery={imagery} showDistricts={!imagery} streetLabels={res ? undefined : labels} maxTitle={task.question}>
         <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable={false} onRotate={orient.rotate} imagery={imagery} onImagery={(v) => { setImagery(v); update({ imagery: v }); }} />
       </MapView>
-      {!result && task.mode === 'tap' && <UndoBar ctl={pendingCtl} />}
-      {task.mode === 'choice' && !result && (
+      {!locked && task.mode === 'tap' && <UndoBar ctl={pendingCtl} />}
+      {task.mode === 'choice' && !locked && (
         <div className="choices" role="group" aria-label="Antwortmöglichkeiten">
           <UndoBar ctl={pendingCtl} inline />
           {task.options.map((o, i) => (
-            <button key={o.label} type="button" className={`btn choice ${pendingChoice === i ? 'pending' : ''}`} onClick={() => chooseOption(i, o.correct ? 1 : 0)}>
+            <button key={o.label} type="button" className={`btn choice ${showChoiceSel === i ? (mode === 'ende' ? 'selected' : 'pending') : ''} ${removed.has(i) ? 'removed' : ''}`} disabled={removed.has(i)} aria-pressed={mode === 'ende' ? entry.chosen === i : undefined} onClick={() => chooseOption(i)}>
               {o.label}
             </button>
           ))}
+          {mode === 'ende' && !series.evaluated && <SeriesButtons isLast={series.isLast} answered={status[idx] === 'answered'} count={answeredCount} total={tasks.length} onNext={series.advance} onEvaluate={evaluateAll} />}
         </div>
       )}
-      {task.mode === 'multi' && !result && (
+      {task.mode === 'multi' && !locked && (
         <div className="choices multi" role="group" aria-label="Mehrfachauswahl">
           {task.options.map((o, i) => (
-            <button key={o.label} type="button" className={`btn choice ${multi.has(i) ? 'selected' : ''}`} aria-pressed={multi.has(i)} onClick={() => setMulti((cur) => { const n = new Set(cur); if (n.has(i)) n.delete(i); else n.add(i); return n; })}>
+            <button
+              key={o.label}
+              type="button"
+              className={`btn choice ${multi.has(i) ? 'selected' : ''} ${removed.has(i) ? 'removed' : ''}`}
+              disabled={removed.has(i)}
+              aria-pressed={multi.has(i)}
+              onClick={() => {
+                const n = new Set(multi);
+                if (n.has(i)) n.delete(i);
+                else n.add(i);
+                series.patch(idx, { multi: [...n] });
+              }}
+            >
               {multi.has(i) ? '☑ ' : '☐ '}
               {o.label}
             </button>
           ))}
-          <button type="button" className="btn primary multi-submit" disabled={!multi.size} onClick={() => answer({ score: scoreMulti(task.options, multi) })} data-testid="multi-submit">
-            Prüfen
-          </button>
+          {mode === 'sofort' ? (
+            <button type="button" className="btn primary multi-submit" disabled={!multi.size} onClick={() => commit(idx, { multi: [...multi] })} data-testid="multi-submit">
+              Prüfen
+            </button>
+          ) : (
+            !series.evaluated && <SeriesButtons isLast={series.isLast} answered={multi.size > 0} count={answeredCount} total={tasks.length} onNext={series.advance} onEvaluate={evaluateAll} />
+          )}
         </div>
       )}
-      {task.mode === 'name' && !result && (
+      {task.mode === 'name' && !locked && (
         <form
           className="sheet name-form"
           onSubmit={(e) => {
             e.preventDefault();
-            submitNames();
+            if (mode === 'sofort') commit(idx, { inputs });
+            else if (!series.isLast) series.advance();
           }}
         >
           {inputs.map((v, i) => (
-            <NameInput key={`${idx}-${i}`} value={v} names={allNames} placeholder={task.names.length > 1 ? `Straße ${i + 1}` : 'Straßenname'} onChange={(x) => setInputs((cur) => cur.map((c, k) => (k === i ? x : c)))} autoFocus={i === 0} testId={`name-input-${i}`} />
+            <NameInput key={`${idx}-${i}`} value={v} names={allNames} placeholder={task.names.length > 1 ? `Straße ${i + 1}` : 'Straßenname'} onChange={(x) => series.patch(idx, { inputs: inputs.map((c, k) => (k === i ? x : c)) })} autoFocus={i === 0} testId={`name-input-${i}`} />
           ))}
-          <div className="row">
-            <button type="submit" className="btn primary grow" data-testid="name-submit" disabled={inputs.every((x) => !x.trim())}>
-              Prüfen
-            </button>
-            <button type="button" className="btn" onClick={() => answer({ score: 0, nameResults: task.names.map((n) => ({ name: n, ok: false, input: '' })) })}>
-              Weiß nicht
-            </button>
-          </div>
+          {mode === 'sofort' ? (
+            <div className="row wrap">
+              <button type="submit" className="btn primary grow" data-testid="name-submit" disabled={inputs.every((x) => !x.trim())}>
+                Prüfen
+              </button>
+              <DontKnow onGiveUp={(g) => evaluate(idx, { ...entry, inputs }, g)} />
+            </div>
+          ) : (
+            !series.evaluated && <SeriesButtons isLast={series.isLast} answered={inputs.some((x) => x.trim())} count={answeredCount} total={tasks.length} onNext={series.advance} onEvaluate={evaluateAll} />
+          )}
         </form>
       )}
-      {result && (
-        <div className={`sheet tone-${result.score >= 0.75 ? 'ok' : result.score >= 0.4 ? 'warn' : 'bad'}`} data-testid="net-feedback">
+      {task.mode === 'tap' && !res && mode === 'ende' && !series.evaluated && !pendingCtl.isPending && (
+        <div className="action-bar" data-testid="series-bar">
+          <SeriesButtons isLast={series.isLast} answered={!!entry.tap} count={answeredCount} total={tasks.length} onNext={series.advance} onEvaluate={evaluateAll} />
+        </div>
+      )}
+      {res && (
+        <div className={`sheet tone-${res.score >= 0.75 ? 'ok' : res.score >= 0.4 ? 'warn' : 'bad'}`} data-testid="net-feedback">
           <div className="sheet-head">
-            <strong>{result.score >= 0.99 ? 'Richtig' : result.score >= 0.4 ? 'Teilweise richtig' : 'Leider falsch'}</strong>
-            {result.dist !== undefined && <span>{formatDistance(result.dist)} entfernt</span>}
-            {result.nameResults && (
+            <strong>{res.giveUp ? (res.giveUp === 'unbekannt' ? 'Unbekannt – das ist die Lösung' : 'Nicht abrufbar – das ist die Lösung') : res.score >= 0.99 ? 'Richtig' : res.score >= 0.4 ? 'Teilweise richtig' : 'Leider falsch'}</strong>
+            {res.dist !== undefined && <span>{formatDistance(res.dist)} entfernt</span>}
+            {res.nameResults && (
               <span>
-                {result.nameResults.filter((r) => r.ok).length}/{result.nameResults.length}
+                {res.nameResults.filter((r) => r.ok).length}/{res.nameResults.length}
               </span>
             )}
           </div>
           {task.mode === 'choice' && (
             <p>
               Richtig: <strong>{task.options.find((o) => o.correct)?.label}</strong>
+              {res.chosen !== undefined && !task.options[res.chosen]?.correct && <span className="muted"> · deine Wahl: {task.options[res.chosen]?.label}</span>}
             </p>
           )}
           {task.mode === 'multi' && (
             <ul className="feedback-list">
               {task.options.map((o, i) => (
-                <li key={o.label} className={o.correct === multi.has(i) ? 'tone-text-ok' : 'tone-text-bad'}>
+                <li key={o.label} className={o.correct === multiFeedback.has(i) ? 'tone-text-ok' : 'tone-text-bad'}>
                   {o.correct ? '✓' : '✗'} {o.label} {o.correct ? '(gehört dazu)' : '(gehört nicht dazu)'}
-                  {o.correct !== multi.has(i) ? (multi.has(i) ? ' – fälschlich gewählt' : ' – übersehen') : ''}
+                  {o.correct !== multiFeedback.has(i) ? (multiFeedback.has(i) ? ' – fälschlich gewählt' : ' – übersehen') : ''}
                 </li>
               ))}
             </ul>
           )}
-          {result.nameResults && (
+          {res.nameResults && (
             <ul className="feedback-list">
-              {result.nameResults.map((r) => (
+              {res.nameResults.map((r) => (
                 <li key={r.name} className={r.ok ? 'tone-text-ok' : 'tone-text-bad'}>
                   {r.ok ? '✓' : '✗'} {r.name}
                 </li>
               ))}
+              {res.wrongInputs?.map((w) => (
+                <li key={w.input} className="note" data-testid="wrong-input">
+                  {w.text}
+                </li>
+              ))}
             </ul>
           )}
+          {res.score < res.raw && (
+            <p className="muted small">
+              Mit Tipp: {Math.round(res.raw * 100)} % → {Math.round(res.score * 100)} %
+            </p>
+          )}
           <p className="muted">{task.explain}</p>
-          <button type="button" className="btn primary block" onClick={next} autoFocus data-testid="net-next">
-            {idx + 1 >= tasks.length ? 'Auswertung' : 'Nächste Aufgabe'}
-          </button>
+          {reviewing ? (
+            <button type="button" className="btn primary block" onClick={() => series.go(series.frontier)} data-testid="net-current">
+              Zur aktuellen Aufgabe ({series.frontier + 1})
+            </button>
+          ) : (
+            <button type="button" className="btn primary block" onClick={next} autoFocus data-testid="net-next">
+              {series.isLast ? 'Auswertung' : 'Nächste Aufgabe'}
+            </button>
+          )}
         </div>
       )}
     </div>
+  );
+}
+
+/** Weiter/Auswerten im Modus „Auswertung am Ende“ */
+function SeriesButtons({ isLast, answered, count, total, onNext, onEvaluate }: { isLast: boolean; answered: boolean; count: number; total: number; onNext: () => void; onEvaluate: () => void }) {
+  return isLast ? (
+    <button type="button" className="btn primary series-btn" onClick={onEvaluate} data-testid="series-evaluate">
+      Serie auswerten ({count}/{total})
+    </button>
+  ) : (
+    <button type="button" className="btn primary series-btn" onClick={onNext} data-testid="series-next">
+      {answered ? 'Weiter' : 'Überspringen'} ›
+    </button>
   );
 }

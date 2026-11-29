@@ -65,7 +65,7 @@ export function RoutePage() {
   };
 
   if (compare) return <RouteCompareRunner key={compare} ds={ds} area={area} from={chosen ? { node: chosen.node, label: chosen.sp.name } : undefined} onDone={() => setCompare(0)} />;
-  if (task && mode === 'kopf') return <MentalRouteRunner key={run} ds={ds} task={task} onDone={() => setTask(null)} />;
+  if (task && mode === 'kopf') return <MentalRouteRunner key={run} ds={ds} task={task} startStreet={chosen && task.start.node === chosen.node ? chosen.street : null} onDone={() => setTask(null)} />;
   if (task) return <RouteRunner key={run} ds={ds} task={task} locateTarget={locateTarget} onNewTask={newTask} onDone={() => setTask(null)} />;
   return (
     <Page title="Routenplanung">

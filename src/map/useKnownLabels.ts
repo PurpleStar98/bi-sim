@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Dataset } from '../data/dataset';
 import { useSettings } from '../settings/settings';
 import { allAttempts, allItems } from '../storage/db';
@@ -35,6 +35,11 @@ export function useKnownLabels(ds: Dataset | null, exclude?: Set<number>): numbe
       alive = false;
     };
   }, [ds, settings.labelKnown]);
-  if (!settings.labelKnown || !known) return undefined;
-  return [...known].filter((i) => !exclude?.has(i));
+  // stabile Liste (sonst würde die Karte bei jedem Rendern neu beschriftet)
+  const excludeKey = exclude ? [...exclude].sort((a, b) => a - b).join(',') : '';
+  return useMemo(() => {
+    if (!settings.labelKnown || !known) return undefined;
+    const ex = new Set(excludeKey ? excludeKey.split(',').map(Number) : []);
+    return [...known].filter((i) => !ex.has(i));
+  }, [settings.labelKnown, known, excludeKey]);
 }

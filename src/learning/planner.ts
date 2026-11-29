@@ -49,6 +49,10 @@ export const REMEDIATION: Record<string, TaskType[]> = {
   'position-falsch': ['nahe', 'lage', 'umfeld'],
   zusammenhang: ['verbindung', 'zwischen', 'nahe', 'kreuzt'],
   'nicht-erkannt': ['kreuzung-benennen', 'kreuzt', 'nahe'],
+  // „nie gehört“: zuerst Lage und Umfeld kennenlernen; „komme nicht drauf“: Namen aktiv abrufen
+  unbekannt: ['nahe', 'bereich', 'kreuzt'],
+  abruf: ['kreuzung-benennen', 'kreuzung-namen', 'kreuzt'],
+  ausgelassen: ['nahe', 'kreuzt', 'lage'],
 };
 const DEFAULT_REMEDIATION: TaskType[] = ['kreuzt', 'nahe', 'lage', 'kreuzung-benennen', 'zwischen', 'verbindung'];
 const SPATIAL_TYPES: TaskType[] = ['nahe', 'zwischen', 'verbindung', 'hinaus', 'umfeld', 'bereich', 'achse', 'kreuzt', 'lage', 'parallel', 'kreuzung-benennen'];

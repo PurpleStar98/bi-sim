@@ -1,4 +1,5 @@
 /** Geometrische Grundfunktionen. Koordinaten immer als [lon, lat] in Grad. */
+import { compassName8 } from './heading';
 export type LngLat = [number, number];
 
 const R = 6371008.8;
@@ -163,7 +164,7 @@ export function formatDistance(m: number): string {
   return `${(m / 1000).toFixed(m < 10000 ? 2 : 1).replace('.', ',')} km`;
 }
 
+/** Name der Himmelsrichtung (8 Sektoren, siehe geo/heading.ts – dort auch die Bewertung) */
 export function compassName(b: number): string {
-  const names = ['Norden', 'Nordosten', 'Osten', 'Südosten', 'Süden', 'Südwesten', 'Westen', 'Nordwesten'];
-  return names[Math.round((((b % 360) + 360) % 360) / 45) % 8];
+  return compassName8(b);
 }

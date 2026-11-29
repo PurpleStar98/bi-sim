@@ -5,7 +5,10 @@ import { recordAnswer } from '../learning/service';
 import { useSessionLog } from '../learning/session';
 import { MapView, type MapHandle } from '../map/MapView';
 import { describeRoute, evaluateRoute, formatDuration, type RouteFeedback } from '../routing/evaluate';
-import { pathGeometry } from '../routing/graph';
+import { pathGeometry, shortestPath } from '../routing/graph';
+import { tipsRoute } from '../learning/tips';
+import { useSettings } from '../settings/settings';
+import { TipButton, TipList, useTips } from '../components/Tips';
 import { routeFromSequence, type SequenceResult } from '../routing/sequence';
 import type { RouteTask } from '../tasks/routeTasks';
 import { NameInput } from '../components/NameInput';
@@ -16,8 +19,20 @@ const REF_COLORS = ['#1c7ed6', '#7048e8', '#0ca678'];
  * Mentale Routenplanung: Start und Ziel werden nur genannt, die Karte ist ausgeblendet.
  * Du gibst die Straßen in Fahrreihenfolge ein; danach wird die Route rekonstruiert, geprüft und gezeigt.
  */
-export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = true }: { ds: Dataset; task: RouteTask; onDone?: (score: number | null) => void; embedded?: boolean; suggestions?: boolean }) {
-  const [seq, setSeq] = useState<string[]>([]);
+export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = true, startStreet }: { ds: Dataset; task: RouteTask; onDone?: (score: number | null) => void; embedded?: boolean; suggestions?: boolean; startStreet?: string | null }) {
+  // Startstraße des eigenen Startpunkts als Vorbelegung (nur ein Vorschlag – mit ✕ entfernbar)
+  const [seq, setSeq] = useState<string[]>(() => (startStreet ? [startStreet] : []));
+  const prefilled = !!startStreet && seq[0] === startStreet;
+  const { settings } = useSettings();
+  const keyStreets = useMemo(() => {
+    // tragende Straßen der schnellsten Route (ohne erste Straße und Zielstraßen) – für Tipps
+    const p = shortestPath(ds, task.start.node, task.target.node, 'car-time', { startStep: task.startStep });
+    if (!p) return [];
+    const parts = describeRoute(ds, p.steps).filter((x) => x.len > 250 && x.name);
+    const endNames = new Set(ds.adj[task.target.node].map((e) => ds.edgeName(ds.edges[e])));
+    return [...new Set(parts.slice(1).map((x) => x.name))].filter((n) => !endNames.has(n) && n !== startStreet);
+  }, [ds, task, startStreet]);
+  const tips = useTips(settings.tipsEnabled ? tipsRoute(keyStreets) : [], task.id);
   const [input, setInput] = useState('');
   const [result, setResult] = useState<{ seqRes: SequenceResult; fb: RouteFeedback | null; score: number | null } | null>(null);
   const [handle, setHandle] = useState<MapHandle | null>(null);
@@ -45,13 +60,15 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
       score = fb.score === null ? null : fb.score * Math.min(1, 0.3 + (0.7 * seqRes.coverage) / 0.85);
     }
     if (seqRes.breaks.length && score !== null) score = Math.min(score, 0.4);
+    const raw = score;
+    if (score !== null) score = tips.apply(score);
     const ms = performance.now() - t0.current;
     if (score !== null) {
       const ids = seq.map((n) => ds.byStreetName.get(n)?.[0]?.id).filter((x): x is string => !!x);
       await recordAnswer({
         id: `route:${task.id}`, kind: 'route', ref: task.id, label: `${task.start.label} → ${task.target.label}`, module: 'route', score, ms, slowMs: 300000,
         errorType: seqRes.breaks.length || seqRes.coverage < 0.6 ? 'zusammenhang' : fb?.turnIssues.length || fb?.onewayViolations.length ? 'route-unfahrbar' : 'umweg',
-        detail: { input: 'mental', sequence: seq, coverage: seqRes.coverage }, streets: ids,
+        detail: { input: 'mental', sequence: seq, coverage: seqRes.coverage, ...(startStreet ? { startStreet, startStreetKept: prefilled } : {}), ...tips.detail(raw ?? 0) }, streets: ids,
       });
       session.log(score, ms);
       await session.finish();
@@ -95,6 +112,15 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
             </div>
           </div>
           <div className="task-hint">Keine Karte: Über welche Straßen fährst du? Gib sie in Fahrreihenfolge ein (erste Straße = die, auf der du losfährst).</div>
+          {prefilled && (
+            <div className="task-hint" data-testid="start-street-hint">
+              Startstraße „{startStreet}“ vom Startpunkt vorausgefüllt – mit ✕ entfernen, falls du anders losfährst.
+            </div>
+          )}
+          <div className="row">
+            <TipButton ctl={tips} />
+          </div>
+          <TipList ctl={tips} />
         </div>
         <div className="mental-body">
           <ol className="seq-list" data-testid="seq-list">

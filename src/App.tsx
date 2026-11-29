@@ -16,6 +16,7 @@ import { HeatmapPage } from './pages/HeatmapPage';
 import { TrainingHub } from './pages/TrainingHub';
 import { FocusPage } from './pages/FocusPage';
 import { StartPointsPage } from './pages/StartPointsPage';
+import { ImagesPage } from './pages/ImagesPage';
 
 export default function App() {
   return (
@@ -38,6 +39,7 @@ export default function App() {
             <Route path="/gebiete" element={<AreasPage />} />
             <Route path="/gebiete/:id" element={<AreasPage />} />
             <Route path="/startpunkte" element={<StartPointsPage />} />
+            <Route path="/bilder" element={<ImagesPage />} />
             <Route path="/fortschritt" element={<ProgressPage />} />
             <Route path="/einstellungen" element={<SettingsPage />} />
             <Route path="/hilfe" element={<HelpPage />} />

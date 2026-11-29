@@ -3,6 +3,7 @@ import type { Dataset } from '../data/dataset';
 import { FLAG_CAR, FLAG_MAIN } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
 import { angleDiff, bearing, compassName, formatDistance, haversine, type LngLat } from '../geo/geo';
+import { angleDelta, normDeg } from '../geo/heading';
 import { canTraverse } from '../routing/graph';
 import { scoreFromDistance, shuffle } from '../learning/quiz';
 import { recordAnswer } from '../learning/service';
@@ -10,21 +11,49 @@ import { useSessionLog } from '../learning/session';
 import { MapView, type MapHandle } from '../map/MapView';
 import { useOrientation } from '../map/useOrientation';
 import { kvGet, kvSet } from '../storage/db';
-import { createProvider, PanoramaxProvider, type StreetImage } from '../streetview/provider';
+import { createProvider, MapillaryProvider, PanoramaxProvider, rankImages, type StreetImage } from '../streetview/provider';
+import { correctionMap, imageKey, type ImageCorrection } from '../learning/corrections';
 import { useSettings } from '../settings/settings';
 import { generateRouteTask, headingOnEdge, nextCrossing, pickSimStart, type RouteTask, type SimStart } from '../tasks/routeTasks';
 import { OrientationBar } from '../components/ui';
 import { DelayedChoices, UndoBar, useDelayedCommit } from '../components/UndoBar';
+import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
+import { SubtaskNav, toneOfScore, useSeries, type SubStatus } from '../components/SubtaskNav';
+import { ImageCorrectionPanel } from '../components/ImageCorrection';
+import { applyTips, tipsEliminate, tipsNameStreet, tipsPosition, type Tip } from '../learning/tips';
+import { compareNames, comparisonText, type NameComparison } from '../learning/streetMatch';
+import { drawNameComparison, drawTips } from '../map/overlays';
 import { RouteRunner } from './RouteRunner';
 import type { RouteFeedback } from '../routing/evaluate';
 
-type Phase = 'loading' | 'where' | 'next' | 'locate' | 'route' | 'summary';
+type Phase = 'loading' | 'where' | 'questions' | 'route' | 'summary';
 export interface SimHistoryEntry {
   ts: number;
   point: LngLat;
   street: string;
   scores: Record<string, number>;
   image?: string;
+  /** ab v0.4: Angaben zum Foto für die nachträgliche Prüfung/Korrektur */
+  provider?: 'mapillary' | 'panoramax';
+  imagePoint?: LngLat;
+  heading?: number | null;
+  streetId?: string;
+  url?: string;
+  link?: string;
+  stage?: number;
+}
+
+/** Verlaufseintrag inkl. Bildangaben */
+export function historyEntry(start: SimStart, image: StreetImage | null, scores: Record<string, number>, stage?: number): SimHistoryEntry {
+  return {
+    ts: Date.now(), point: start.point, street: start.street.name, scores: { ...scores }, stage,
+    ...(image ? { image: image.id, provider: image.provider, imagePoint: image.point, heading: image.heading, streetId: start.street.id, url: image.url, link: image.link } : {}),
+  };
+}
+
+/** Bildbezug für das Lernereignis (macht spätere Korrekturen eindeutig zuordenbar) */
+export function imageDetail(start: SimStart, image: StreetImage | null) {
+  return image ? { image: { key: imageKey(image.provider, image.id), point: image.point, heading: image.heading, streetId: start.street.id } } : {};
 }
 
 interface Props {
@@ -47,25 +76,31 @@ export function frHint(point: LngLat, heading: number): string {
   return `FR ${compassName(heading)} · ${rel}`;
 }
 
-/** Startpunkt mit Straßenfoto wählen; Fotos werden auf die nächste befahrbare Straße bezogen */
-export function startFromImage(ds: Dataset, img: StreetImage, area: AreaFilter | null | undefined): SimStart | null {
-  // Kandidaten: befahrbare Straßenabschnitte bis 30 m um den Aufnahmeort
-  const near = ds.edgesNear(img.point, 30, (e) => e.street >= 0 && (e.flags & FLAG_CAR) !== 0 && (e.flags & FLAG_MAIN) !== 0 && e.cls !== 'service' && (!area || area.hasEdge(e)));
+/** Höchste zulässige Abweichung der Kamera-Blickrichtung von der Straßenachse (Grad) */
+export const IMAGE_ROAD_MAX_DEV = 40;
+
+/**
+ * Startpunkt aus einem Straßenfoto ableiten.
+ * - Nur Fotos mit verlässlicher Blickrichtung (berechnet, kein Panorama) – sonst passen FR und Himmelsrichtung nicht zum Bild.
+ * - Die Kamera muss annähernd entlang der Straße blicken (≤ 40° Abweichung von einer Fahrtrichtung).
+ * - Die so bestimmte Fahrtrichtung muss erlaubt sein (sonst ist es z. B. die Gegenfahrbahn einer getrennten Fahrbahn).
+ * - Die Blickrichtung des Fotos selbst ist die Referenz für alle Richtungsangaben (FR, Kompassfrage, Pfeil).
+ * - opts.streetIdx: manuell korrigierte Straßenzuordnung (nur diese Straße kommt in Frage).
+ */
+export function startFromImage(ds: Dataset, img: StreetImage, area: AreaFilter | null | undefined, opts: { streetIdx?: number } = {}): SimStart | null {
+  if (!img.headingReliable || img.heading === null || !Number.isFinite(img.heading)) return null;
+  const heading = normDeg(img.heading);
+  const fixed = opts.streetIdx;
+  const near = ds.edgesNear(img.point, fixed !== undefined ? 80 : 30, (e) => e.street >= 0 && (e.flags & FLAG_CAR) !== 0 && (e.flags & FLAG_MAIN) !== 0 && e.cls !== 'service' && (fixed === undefined || e.street === fixed) && (!area || area.hasEdge(e)));
   for (const n of near) {
     const e = n.edge;
     const hFwd = headingOnEdge(e, n.along, true);
-    let forward: boolean;
-    if (img.heading === null) {
-      forward = canTraverse(e, true, 'car-time');
-    } else {
-      const d = angleDiff(img.heading, hFwd);
-      if (d > 60 && d < 120) continue; // Blick quer zur Straße – passt nicht
-      forward = d <= 90;
-    }
-    // Fahrtrichtung muss erlaubt sein (sonst ist es z. B. die Gegenfahrbahn einer getrennten Fahrbahn)
+    const d = angleDelta(heading, hFwd);
+    const dev = Math.min(d, 180 - d);
+    if (dev > IMAGE_ROAD_MAX_DEV) continue; // Blick quer zur Straße – passt nicht
+    const forward = d <= 90;
     if (!canTraverse(e, forward, 'car-time')) continue;
-    const heading = img.heading ?? headingOnEdge(e, n.along, forward);
-    return { edge: e, point: n.point, heading, forward, street: ds.streets[e.street], aheadNode: forward ? e.to : e.from, headingSource: img.heading !== null ? 'bild' : 'strasse' };
+    return { edge: e, point: n.point, heading, forward, street: ds.streets[e.street], aheadNode: forward ? e.to : e.from, headingSource: 'bild', imageDeviation: Math.round(dev) };
   }
   return null;
 }
@@ -83,6 +118,16 @@ export async function findSimStart(
   const avoid = hist.slice(-60).map((h) => h.point);
   const usedImages = new Set(hist.map((h) => h.image).filter(Boolean));
   const provider = useStreetView ? createProvider(settings) : null;
+  const corrections = await correctionMap().catch(() => new Map<string, ImageCorrection>());
+  /** Korrekturen anwenden: unbrauchbare Bilder/falsche Blickrichtung überspringen, Ort/Straße übernehmen */
+  const fromImage = (i: StreetImage): SimStart | null => {
+    const c = corrections.get(imageKey(i.provider, i.id));
+    if (!c) return startFromImage(ds, i, area);
+    if (c.corrected.unusable || c.corrected.headingWrong) return null;
+    const st = c.corrected.streetId ? ds.streets.find((x) => x.id === c.corrected.streetId) : undefined;
+    const img = c.corrected.point ? { ...i, point: c.corrected.point } : i;
+    return startFromImage(ds, img, area, st ? { streetIdx: st.idx } : {});
+  };
   let chosen: SimStart | null = null;
   let img: StreetImage | null = null;
   let note: string | null = null;
@@ -93,7 +138,7 @@ export async function findSimStart(
       const imgs = shuffle((await provider.search(bb, 300)).filter((i) => !usedImages.has(i.id)));
       for (const i of imgs) {
         if (avoid.some((p) => haversine(p, i.point) < 300)) continue;
-        const s = startFromImage(ds, i, area);
+        const s = fromImage(i);
         if (s) {
           chosen = s;
           img = i;
@@ -108,12 +153,18 @@ export async function findSimStart(
         const s = pickSimStart(ds, { area, avoid });
         if (!s) break;
         tried++;
-        const cand = await provider.findNear(s.point, 200, s.heading);
-        const st = cand ? startFromImage(ds, cand, area) : null;
-        if (cand && st) {
-          img = cand;
-          chosen = st;
-        } else avoid.push(s.point);
+        // alle brauchbaren Bilder im Umkreis der Reihe nach prüfen (bereits benutzte und korrigierte zuletzt/nie)
+        const all = provider instanceof MapillaryProvider ? await provider.search(s.point, 200) : [];
+        const usable = rankImages(all.filter((i) => i.headingReliable && i.heading !== null && !usedImages.has(i.id)), s.point, s.heading);
+        for (const cand of usable.slice(0, 12)) {
+          const st = fromImage(cand);
+          if (st) {
+            img = cand;
+            chosen = st;
+            break;
+          }
+        }
+        if (!img) avoid.push(s.point);
       }
       if (!img) note = `${provider.name}: an ${tried} geprüften Orten kein passendes Foto (Fahrtrichtung/Straße) gefunden – Orientierung über das Luftbild.`;
     }
@@ -126,15 +177,19 @@ export async function findSimStart(
 
 export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, embedded }: Props) {
   const { settings } = useSettings();
+  const [mode] = useState(settings.seriesFeedback);
   const [phase, setPhase] = useState<Phase>('loading');
   const [start, setStart] = useState<SimStart | null>(null);
   const [image, setImage] = useState<StreetImage | null>(null);
   const [svNote, setSvNote] = useState<string | null>(null);
   const [handle, setHandle] = useState<MapHandle | null>(null);
-  const [answered, setAnswered] = useState<{ ok: boolean; text: string } | null>(null);
   const [routeTask, setRouteTask] = useState<RouteTask | null>(null);
   const [imagery, setImagery] = useState(settings.imagery);
+  const [peek, setPeek] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
+  const [corrNote, setCorrNote] = useState<string | null>(null);
   const scores = useRef<Record<string, number>>({});
+  const recorded = useRef(false);
   const t0 = useRef(0);
   const session = useSessionLog('simulation');
   const orient = useOrientation(handle, start?.heading ?? null, { initial: 'heading' });
@@ -158,22 +213,6 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ds, area, useStreetView]);
 
-  // Ansicht: nah, gedreht, ohne Beschriftung
-  useEffect(() => {
-    if (!handle || !start) return;
-    if (phase === 'where' || phase === 'next') {
-      handle.clear();
-      handle.setArrow('me', start.point, start.heading);
-      handle.map.jumpTo({ center: start.point, zoom: 17.6, bearing: orient.mode === 'heading' ? start.heading : handle.map.getBearing() });
-    } else if (phase === 'locate') {
-      handle.clear();
-      handle.setArrow('me', null);
-      handle.setBearing(0, 0);
-      handle.fit(area ? area.bbox : ds.meta.bbox, { padding: 15, duration: 0, bearing: 0 });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handle, start, phase]);
-
   const nameOptions = useMemo(() => {
     if (!start) return [];
     const near = ds.streets.filter((s) => s.name !== start.street.name && !s.dup && haversine(s.c, start.point) < 1500);
@@ -189,71 +228,161 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
     return shuffle([correct, ...shuffle([...new Set(near.map((s) => s.name))]).slice(0, 3)]);
   }, [ds, start, crossing]);
 
-  const record = async (key: string, score: number) => {
-    scores.current[key] = score;
-    session.log(score, performance.now() - t0.current);
-  };
+  // Unteraufgaben vor der Routenaufgabe
+  const subs = useMemo(() => {
+    const out: ('where' | 'next' | 'locate')[] = ['where'];
+    if (crossing && crossingOptions.length >= 4) out.push('next');
+    out.push('locate');
+    return out;
+  }, [crossing, crossingOptions]);
+  const series = useSeries<SubEntry>(subs.length, mode);
+  const sub = subs[series.idx];
+  const entry = series.entries[series.idx] ?? {};
+  const res = entry.res;
+  const locked = !!res || series.evaluated;
 
-  const chooseName = async (n: string) => {
-    if (!start) return;
-    const ok = n === start.street.name;
-    await record('strasse', ok ? 1 : 0);
-    setAnswered({ ok, text: ok ? `Richtig – du stehst auf der ${start.street.name}.` : `Du stehst auf der ${start.street.name}.` });
-    handle?.setLines('me-street', [{ coords: ds.streetLines(start.street), color: ok ? '#2f9e44' : '#e03131', width: 6, casing: true }]);
-    handle?.setLabels('me-street', [{ p: start.point, text: start.street.name, tone: ok ? 'ok' : 'bad' }]);
+  const tipFor = useMemo(() => {
+    const m: Record<string, Tip[]> = {};
+    if (!start || !settings.tipsEnabled) return m;
+    const ctx = tipsNameStreet(ds, start.street, { at: start.point }).filter((t) => t.kind !== 'name');
+    m.where = [...ctx, ...tipsEliminate(nameOptions.map((o) => ({ correct: o === start.street.name })), `w:${start.edge.id}`)];
+    if (crossing) {
+      const cs = ds.streets[crossing.streets[0]];
+      const names = crossing.streets.map((i) => ds.streets[i].name);
+      m.next = [...tipsNameStreet(ds, cs, { exclude: [start.street.name, ...names.slice(1)], showDistrict: false }).filter((t) => t.kind !== 'name'), ...tipsEliminate(crossingOptions.map((o) => ({ correct: names.includes(o) })), `n:${start.edge.id}`)];
+    }
+    // Die Straße ist nach der ersten Frage bekannt (aufgelöst) – kein Tipp „Du bist auf …“
+    m.locate = tipsPosition(ds, start.point, `loc:${start.edge.id}`);
+    return m;
+  }, [ds, start, crossing, nameOptions, crossingOptions, settings.tipsEnabled]);
+  const tips = makeTipsCtl(tipFor[sub] ?? [], entry.tipsN ?? 0, (n) => series.patch(series.idx, { tipsN: n }), locked);
+  const removed = new Set(tips.used.flatMap((t) => t.removeOptions ?? []));
+
+  // Ansicht: nah, gedreht, ohne Beschriftung – bzw. Übersicht zum Tippen
+  const viewLocate = sub === 'locate' && !peek;
+  useEffect(() => {
+    if (!handle || !start || phase !== 'questions') return;
+    handle.clear();
+    if (!viewLocate) {
+      handle.setArrow('me', start.point, start.heading);
+      handle.map.jumpTo({ center: start.point, zoom: 17.6, bearing: orient.mode === 'heading' ? start.heading : handle.map.getBearing() });
+      if (res && sub === 'where') {
+        handle.setLines('me-street', [{ coords: ds.streetLines(start.street), color: res.score >= 0.75 ? '#2f9e44' : '#e03131', width: 6, casing: true }]);
+        handle.setLabels('me-street', [{ p: start.point, text: start.street.name, tone: res.score >= 0.75 ? 'ok' : 'bad' }]);
+      }
+      if (res && sub === 'next' && crossing) {
+        const names = crossing.streets.map((i) => ds.streets[i].name);
+        handle.setLines('cross', [{ coords: crossing.streets.flatMap((i) => ds.streetLines(ds.streets[i])), color: '#2f9e44', width: 5, casing: true }]);
+        handle.setLabels('cross', [{ p: ds.nodes[crossing.node], text: names.join(' / '), tone: 'ok' }]);
+        handle.setPoints('cross', [{ p: ds.nodes[crossing.node], color: '#ffd43b', radius: 8, stroke: '#1b1f24' }]);
+      }
+      if (res?.cmp) drawNameComparison(handle, ds, [res.cmp], [start.point]);
+    } else {
+      handle.setArrow('me', null);
+      handle.setBearing(0, 0);
+      handle.fit(area ? area.bbox : ds.meta.bbox, { padding: 15, duration: 0, bearing: 0 });
+      const v = entry.tap;
+      if (res && v) {
+        handle.setPoints('locate', [
+          { p: v, color: '#e8590c', radius: 7 },
+          { p: start.point, color: '#2f9e44', radius: 9 },
+        ]);
+        handle.setLines('locate', [{ coords: [[v, start.point]], color: '#e8590c', width: 2, dash: [2, 2] }]);
+        handle.fit([v, start.point], { padding: 50, maxZoom: 15, bearing: 0, sheet: true });
+      } else if (v) handle.setPoints('locate', [{ p: v, color: '#1c7ed6', radius: 8 }]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handle, start, phase, series.idx, viewLocate, res ? 1 : 0]);
+
+  useEffect(() => {
+    if (!handle || res || phase !== 'questions') return;
+    drawTips(handle, ds, tips.used, { fit: viewLocate });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handle, series.idx, tips.n, viewLocate]);
+
+  useEffect(() => {
+    if (phase === 'where') setPhase('questions');
+  }, [phase]);
+
+  /** Bewertung einer Unteraufgabe */
+  const scoreSub = (k: string, e: SubEntry): SubRes => {
+    const used = (tipFor[k] ?? []).slice(0, e.tipsN ?? 0);
+    const fin = (raw: number, text: string, extra: Partial<SubRes> = {}): SubRes => ({ raw, score: applyTips(raw, used), text, ...extra });
+    if (!start) return fin(0, '');
+    if (k === 'where') {
+      const ok = e.choice === start.street.name;
+      const cmp = !ok && e.choice ? compareNames(ds, e.choice, start.street) : undefined;
+      return fin(ok ? 1 : 0, ok ? `Richtig – du stehst auf der ${start.street.name}.` : `${e.choice ? `„${e.choice}“ ist falsch. ` : ''}Du stehst auf der ${start.street.name}.`, { cmp: cmp?.shown ? cmp : undefined, cmpText: cmp ? comparisonText(ds, cmp, formatDistance) : undefined });
+    }
+    if (k === 'next' && crossing) {
+      const names = crossing.streets.map((i) => ds.streets[i].name);
+      const ok = !!e.choice && names.includes(e.choice);
+      return fin(ok ? 1 : 0, `${ok ? 'Richtig. ' : e.choice ? `„${e.choice}“ ist falsch. ` : ''}Nach ca. ${formatDistance(crossing.dist)} in Fahrtrichtung kommt ${names.join(' / ')}.`);
+    }
+    if (!e.tap) return fin(0, 'Keine Position angegeben.');
+    const d = haversine(e.tap, start.point);
+    return fin(scoreFromDistance(d, 150), `Dein Tipp liegt ${formatDistance(d)} vom tatsächlichen Standort entfernt.`);
   };
-  const chooseCrossing = async (n: string) => {
-    if (!start || !crossing) return;
-    const names = crossing.streets.map((i) => ds.streets[i].name);
-    const ok = names.includes(n);
-    await record('naechste', ok ? 1 : 0);
-    setAnswered({ ok, text: `${ok ? 'Richtig. ' : ''}Nach ca. ${formatDistance(crossing.dist)} in Fahrtrichtung kommt ${names.join(' / ')}.` });
-    handle?.setLines('cross', [{ coords: crossing.streets.flatMap((i) => ds.streetLines(ds.streets[i])), color: '#2f9e44', width: 5, casing: true }]);
-    handle?.setLabels('cross', [{ p: ds.nodes[crossing.node], text: names.join(' / '), tone: 'ok' }]);
+  const evaluate = (i: number, e: SubEntry) => {
+    const k = subs[i];
+    if (series.entries[i]?.res) return;
+    const r = scoreSub(k, e);
+    scores.current[k === 'where' ? 'strasse' : k === 'next' ? 'naechste' : 'position'] = r.score;
+    session.log(r.score, performance.now() - t0.current);
+    series.patch(i, { ...e, res: r });
   };
-  const onLocate = async (p: LngLat) => {
-    if (!start || phase !== 'locate' || answered) return;
-    const d = haversine(p, start.point);
-    const score = scoreFromDistance(d, 150);
-    await record('position', score);
-    setAnswered({ ok: score >= 0.6, text: `Dein Tipp liegt ${formatDistance(d)} vom tatsächlichen Standort entfernt.` });
-    handle?.setPoints('locate', [
-      { p, color: '#e8590c', radius: 7 },
-      { p: start.point, color: '#2f9e44', radius: 9 },
-    ]);
-    handle?.setLines('locate', [{ coords: [[p, start.point]], color: '#e8590c', width: 2, dash: [2, 2] }]);
-    handle?.fit([p, start.point], { padding: 50, maxZoom: 15, bearing: 0, sheet: true });
+  const answerSub = (p: Partial<SubEntry>) => {
+    const e = { ...entry, ...p };
+    if (mode === 'sofort') evaluate(series.idx, e);
+    else series.patch(series.idx, p);
+  };
+  const evaluateAll = () => {
+    subs.forEach((_, i) => {
+      if (!series.entries[i]?.res) evaluate(i, series.entries[i] ?? {});
+    });
+    series.setEvaluated(true);
+    series.go(0);
   };
 
   const finish = async () => {
     if (!start) return onDone({});
-    const vals = Object.values(scores.current);
-    const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
-    await recordAnswer({ id: `location:${start.street.id}`, kind: 'location', ref: start.street.id, label: `Standort ${start.street.name}`, district: start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 180000, detail: scores.current });
-    const hist = await kvGet<SimHistoryEntry[]>('simHistory', []);
-    hist.push({ ts: Date.now(), point: start.point, street: start.street.name, scores: { ...scores.current }, image: image?.id });
-    await kvSet('simHistory', hist.slice(-300));
-    await session.finish();
+    if (!recorded.current) {
+      recorded.current = true;
+      const vals = Object.values(scores.current);
+      const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+      const usedAll = subs.flatMap((k, i) => (tipFor[k] ?? []).slice(0, series.entries[i]?.tipsN ?? 0).map((t) => ({ ...t, id: `${k}:${t.id}` })));
+      const answers: Record<string, unknown> = {};
+      const w = series.entries[subs.indexOf('where')];
+      if (w?.choice) answers.strasse = w.choice;
+      const l = series.entries[subs.indexOf('locate')];
+      if (l?.tap) answers.position = l.tap;
+      await recordAnswer({ id: `location:${start.street.id}`, kind: 'location', ref: start.street.id, label: `Standort ${start.street.name}`, district: start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 180000, detail: { ...scores.current, answers, ...imageDetail(start, image), ...(usedAll.length ? { tips: usedAll.map((t) => t.id), tipCost: Math.round((usedAll.reduce((a, t) => a + t.cost, 0) / Math.max(1, subs.length)) * 100) / 100 } : {}), headingSource: start.headingSource }, streets: [start.street.id] });
+      const hist = await kvGet<SimHistoryEntry[]>('simHistory', []);
+      hist.push(historyEntry(start, image, scores.current));
+      await kvSet('simHistory', hist.slice(-300));
+      await session.finish();
+    }
     setPhase('summary');
-    onDone(scores.current);
   };
 
-  const advance = () => {
-    setAnswered(null);
-    if (phase === 'where') setPhase(crossing && crossingOptions.length >= 4 ? 'next' : 'locate');
-    else if (phase === 'next') setPhase('locate');
-    else if (phase === 'locate') {
-      if (withRoute && start) {
-        // Ziel 0,6–2,2 km entfernt; die Route muss in Fahrtrichtung beginnen (kein Wenden am Start)
-        const startStep = { edge: start.edge.id, forward: start.forward };
-        const t = generateRouteTask(ds, { difficulty: 1, area, from: { node: start.aheadNode, startStep }, intersectionsOnly: true, range: [600, 2200] });
-        if (t) {
-          setRouteTask({ ...t, start: { ...t.start, point: start.point, label: `Dein Standort (${start.street.name})` }, straight: haversine(start.point, t.target.point) });
-          setPhase('route');
-          return;
-        }
+  const toRoute = () => {
+    if (withRoute && start) {
+      // Ziel 0,6–2,2 km entfernt; die Route muss in Fahrtrichtung beginnen (kein Wenden am Start)
+      const startStep = { edge: start.edge.id, forward: start.forward };
+      const t = generateRouteTask(ds, { difficulty: 1, area, from: { node: start.aheadNode, startStep }, intersectionsOnly: true, range: [600, 2200] });
+      if (t) {
+        setRouteTask({ ...t, start: { ...t.start, point: start.point, label: `Dein Standort (${start.street.name})` }, straight: haversine(start.point, t.target.point) });
+        setPhase('route');
+        return;
       }
-      finish();
+    }
+    finish();
+  };
+  const next = () => {
+    if (series.isLast) toRoute();
+    else {
+      setPeek(false);
+      series.advance();
     }
   };
 
@@ -286,26 +415,65 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
         }}
       />
     );
-  const hasImage = !!image && (phase === 'where' || phase === 'next');
+  if (phase === 'summary')
+    return (
+      <div className={`trainer ${embedded ? 'embedded' : ''}`}>
+        <div className="sheet static" data-testid="sim-done">
+          <p>Simulation gespeichert: {start.street.name} ({start.street.d[0]?.n ?? '–'}), {fr}.</p>
+          {corrNote && <p className="notice small">{corrNote}</p>}
+          <div className="row wrap">
+            <button type="button" className="btn primary grow" onClick={() => onDone(scores.current)} data-testid="sim-finish">
+              Ergebnis ansehen
+            </button>
+            {image && (
+              <button type="button" className="btn" onClick={() => setCorrecting(true)} data-testid="correct-image">
+                Foto falsch zugeordnet?
+              </button>
+            )}
+          </div>
+        </div>
+        {correcting && image && <ImageCorrectionPanel ds={ds} image={{ provider: image.provider, id: image.id, url: image.url, link: image.link, point: image.point, heading: image.heading, streetId: start.street.id }} onClose={() => setCorrecting(false)} onSaved={(c) => setCorrNote(c ? 'Bildkorrektur gespeichert – die Simulation wurde neu bewertet.' : 'Korrektur entfernt.')} />}
+      </div>
+    );
+  const hasImage = !!image && (sub !== 'locate' || peek);
+  const status: SubStatus[] = subs.map((_, i) => (series.entries[i]?.res ? toneOfScore(series.entries[i]!.res!.score) : series.entries[i]?.choice || series.entries[i]?.tap ? 'answered' : 'open'));
+  const reviewing = mode === 'sofort' && series.idx < series.frontier;
+  const deferred = mode === 'ende' && !series.evaluated;
+  const options = sub === 'where' ? nameOptions : crossingOptions;
+  const question = sub === 'where' ? 'Auf welcher Straße befindest du dich?' : sub === 'next' ? 'Welche Straße erreichst du als Nächstes, wenn du geradeaus weiterfährst?' : 'Wo in Bielefeld bist du? Tippe deine Position auf der Übersichtskarte.';
   return (
     <div className={`trainer ${embedded ? 'embedded' : ''} ${hasImage ? 'with-image' : ''}`}>
       <div className="task-bar">
         <div className="task-meta">
           <span className="pill">Simulation</span>
-          <span className="fr-hint" data-testid="fr-hint" title={start.headingSource === 'bild' ? 'Richtung aus Bilddaten' : 'Richtung aus Straßenverlauf'}>
+          <span className="fr-hint" data-testid="fr-hint" title={start.headingSource === 'bild' ? 'Richtung aus Bilddaten (berechnete Blickrichtung)' : 'Richtung aus Straßenverlauf'}>
             <span className="fr-arrow" style={{ transform: `rotate(${start.heading}deg)` }} aria-hidden="true">
               ↑
             </span>
             {fr}
           </span>
+          <span className="grow" />
+          {!locked && <TipButton ctl={tips} />}
         </div>
+        <SubtaskNav count={subs.length} current={series.idx} frontier={series.frontier} status={status} onGo={(i) => { setPeek(false); series.go(i); }} label="Frage" />
         <div className="task-q" data-testid="sim-question">
-          {phase === 'where' && 'Auf welcher Straße befindest du dich?'}
-          {phase === 'next' && 'Welche Straße erreichst du als Nächstes, wenn du geradeaus weiterfährst?'}
-          {phase === 'locate' && 'Wo in Bielefeld bist du? Tippe deine Position auf der Übersichtskarte.'}
-          {phase === 'summary' && 'Simulation abgeschlossen'}
+          {question}
         </div>
-        {svNote && phase === 'where' && <div className="task-hint">{svNote}</div>}
+        {svNote && series.idx === 0 && <div className="task-hint">{svNote}</div>}
+        <TipList ctl={tips} />
+        {deferred && !tapCtl.isPending && (
+          <div className="row series-row" data-testid="series-bar">
+            {!series.isLast ? (
+              <button type="button" className="btn primary grow" onClick={next} data-testid="series-next">
+                {status[series.idx] === 'answered' ? 'Weiter' : 'Überspringen'} ›
+              </button>
+            ) : (
+              <button type="button" className="btn primary grow" onClick={evaluateAll} data-testid="series-evaluate">
+                Auswerten
+              </button>
+            )}
+          </div>
+        )}
       </div>
       {hasImage && (
         <figure className="street-image">
@@ -326,24 +494,86 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
           </figcaption>
         </figure>
       )}
-      <MapView ds={ds} onReady={setHandle} onClick={(p) => {
-          if (phase !== 'locate' || answered) return;
+      <MapView
+        ds={ds}
+        onReady={setHandle}
+        maxTitle={question}
+        onClick={(p) => {
+          if (!viewLocate || locked) return;
           handle?.setPoints('locate', [{ p, color: '#fd7e14', radius: 9 }]);
-          tapCtl.schedule('Position markiert', () => onLocate(p), () => handle?.clear('locate'));
-        }} allowRotate={orient.allowRotate} className="trainer-map" showDistricts={phase === 'locate'} imagery={imagery && phase !== 'locate'}>
-        {phase !== 'locate' && <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable headingLabel="Blickrichtung" onRotate={orient.rotate} imagery={imagery} onImagery={setImagery} />}
+          tapCtl.schedule('Position markiert', () => answerSub({ tap: p }), () => handle?.clear('locate'));
+        }}
+        allowRotate={orient.allowRotate}
+        className="trainer-map"
+        showDistricts={viewLocate}
+        imagery={imagery && !viewLocate}
+      >
+        {!viewLocate && <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable headingLabel="Blickrichtung" onRotate={orient.rotate} imagery={imagery} onImagery={setImagery} />}
       </MapView>
-      {!answered && phase === 'where' && <DelayedChoices options={nameOptions} onPick={(n) => chooseName(n)} />}
-      {!answered && phase === 'next' && <DelayedChoices options={crossingOptions} onPick={(n) => chooseCrossing(n)} />}
-      {!answered && phase === 'locate' && <UndoBar ctl={tapCtl} />}
-      {answered && (
-        <div className={`sheet tone-${answered.ok ? 'ok' : 'bad'}`} data-testid="sim-feedback">
-          <p>{answered.text}</p>
-          <button type="button" className="btn primary block" onClick={advance} autoFocus data-testid="sim-next">
-            {phase === 'locate' ? (withRoute ? 'Weiter: Ziel suchen und Route planen' : 'Abschließen') : 'Weiter'}
-          </button>
+      {!locked && sub !== 'locate' &&
+        (deferred ? (
+          <div className="choices" role="group" aria-label="Antwortmöglichkeiten">
+            {options.map((o, i) => (
+              <button key={o} type="button" className={`btn choice ${entry.choice === o ? 'selected' : ''} ${removed.has(i) ? 'removed' : ''}`} disabled={removed.has(i)} aria-pressed={entry.choice === o} onClick={() => answerSub({ choice: o })}>
+                {o}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <DelayedChoices options={options} disabled={removed} onPick={(n) => answerSub({ choice: n })} />
+        ))}
+      {!locked && sub === 'locate' && <UndoBar ctl={tapCtl} />}
+      {!locked && sub === 'locate' && !tapCtl.isPending && (
+        <div className="action-bar peek-bar">
+          {peek ? (
+            <button type="button" className="btn primary grow" onClick={() => setPeek(false)}>
+              Zur Übersichtskarte
+            </button>
+          ) : (
+            <>
+              <span className="muted small grow">Tippe auf der Übersichtskarte, wo du bist.</span>
+              <button type="button" className="btn" onClick={() => setPeek(true)} data-testid="peek-again">
+                Ort nochmal ansehen
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {res && (
+        <div className={`sheet tone-${res.score >= 0.75 ? 'ok' : res.score >= 0.4 ? 'warn' : 'bad'}`} data-testid="sim-feedback">
+          <p>{res.text}</p>
+          {res.cmpText && <p className="note small">{res.cmpText}</p>}
+          {res.score < res.raw && (
+            <p className="muted small">
+              Mit Tipp: {Math.round(res.raw * 100)} % → {Math.round(res.score * 100)} %
+            </p>
+          )}
+          {reviewing ? (
+            <button type="button" className="btn primary block" onClick={() => series.go(series.frontier)}>
+              Zur aktuellen Frage ({series.frontier + 1})
+            </button>
+          ) : (
+            <button type="button" className="btn primary block" onClick={next} autoFocus data-testid="sim-next">
+              {series.isLast ? (withRoute ? 'Weiter: Ziel suchen und Route planen' : 'Abschließen') : 'Weiter'}
+            </button>
+          )}
+          {series.isLast && withRoute && <p className="muted small">Mit der Routenaufgabe werden diese Antworten festgeschrieben (die Karte zeigt dann deinen Standort).</p>}
         </div>
       )}
     </div>
   );
+}
+
+interface SubRes {
+  score: number;
+  raw: number;
+  text: string;
+  cmp?: NameComparison;
+  cmpText?: string;
+}
+interface SubEntry {
+  choice?: string;
+  tap?: LngLat;
+  tipsN?: number;
+  res?: SubRes;
 }

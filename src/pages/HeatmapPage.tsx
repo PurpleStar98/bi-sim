@@ -309,6 +309,11 @@ function StreetDetail({ ds, row, onClose, onTrain }: { ds: Dataset; row: Row; on
         Datenlage: {QUALITY_LABEL[row.est.quality]}
         {row.est.last ? ` · zuletzt ${new Date(row.est.last).toLocaleDateString('de-DE')}` : ''}
         {modules.size ? ` · geübt in: ${[...modules].map((m) => MODULE_LABEL[m] ?? m).join(', ')}` : ''}
+        {(() => {
+          const tipped = Object.values(row.k?.dims ?? {}).reduce((a, e) => a + (e?.tipped ?? 0), 0);
+          const total = Object.values(row.k?.dims ?? {}).reduce((a, e) => a + (e?.n ?? 0), 0);
+          return tipped ? ` · ${tipped} von ${total} Antworten mit Tipp` : '';
+        })()}
       </p>
       {row.est.notes.length > 0 && <p className="muted small">Hinweis: {row.est.notes.join('; ')}</p>}
       {errs.length > 0 && <p className="small">Wissenslücken: {errs.map(([e, n]) => `${ERROR_LABEL[e] ?? e} (${n}×)`).join(', ')}</p>}

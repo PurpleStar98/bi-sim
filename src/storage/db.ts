@@ -67,13 +67,31 @@ export async function allItems(kind?: ItemKind): Promise<LearnItem[]> {
   const d = await db();
   return kind ? d.getAllFromIndex('items', 'kind', kind) : d.getAll('items');
 }
+export async function deleteItem(id: string) {
+  await (await db()).delete('items', id);
+}
 export async function addAttempt(a: Attempt) {
   await (await db()).add('attempts', a);
 }
-export async function attemptsSince(ts: number): Promise<Attempt[]> {
-  return (await db()).getAllFromIndex('attempts', 'ts', IDBKeyRange.lowerBound(ts));
+/** Ein gespeichertes Lernereignis aktualisieren (z. B. nach einer Bildkorrektur) */
+export async function putAttempt(a: Attempt) {
+  if (a.id === undefined) throw new Error('Lernereignis ohne ID');
+  await (await db()).put('attempts', a);
 }
+/**
+ * Ungültig gewordene Lernereignisse (detail.void, z. B. nach einer Korrektur ohne verbleibende Teilbewertung)
+ * bleiben zur Nachvollziehbarkeit gespeichert, zählen aber nirgends mehr.
+ */
+export const isVoid = (a: Attempt) => (a.detail as { void?: boolean } | undefined)?.void === true;
+export async function attemptsSince(ts: number): Promise<Attempt[]> {
+  return ((await (await db()).getAllFromIndex('attempts', 'ts', IDBKeyRange.lowerBound(ts))) as Attempt[]).filter((a) => !isVoid(a));
+}
+/** Alle gültigen Lernereignisse (für Statistik, Kenntnismodell, Planung) */
 export async function allAttempts(): Promise<Attempt[]> {
+  return ((await (await db()).getAll('attempts')) as Attempt[]).filter((a) => !isVoid(a));
+}
+/** Alle Lernereignisse einschließlich ungültiger (für Backup und Korrekturen) */
+export async function allAttemptsRaw(): Promise<Attempt[]> {
   return (await db()).getAll('attempts');
 }
 export async function addSession(s: Session) {
@@ -147,13 +165,28 @@ export async function importAll(data: unknown, mode: 'replace' | 'merge' = 'repl
       const cur = (await tx.objectStore('items').get(it.id)) as LearnItem | undefined;
       if (!cur || cur.lastSeen < it.lastSeen) await tx.objectStore('items').put(it);
     }
-    const existing = new Set(((await tx.objectStore('attempts').getAll()) as Attempt[]).map((a) => `${a.ts}|${a.itemId}`));
-    for (const a of data.attempts) if (!existing.has(`${a.ts}|${a.itemId}`)) await tx.objectStore('attempts').add(withoutId(a));
+    // Schlüssel über die ursprüngliche Zuordnung: eine korrigierte Antwort (andere itemId) ist dieselbe Antwort
+    const existing = new Set(((await tx.objectStore('attempts').getAll()) as Attempt[]).map(attemptKey));
+    for (const a of data.attempts) if (!existing.has(attemptKey(a))) await tx.objectStore('attempts').add(withoutId(a));
     const existingS = new Set(((await tx.objectStore('sessions').getAll()) as Session[]).map((s) => `${s.start}|${s.module}`));
     for (const s of data.sessions) if (!existingS.has(`${s.start}|${s.module}`)) await tx.objectStore('sessions').add(withoutId(s));
-    for (const [k, v] of Object.entries(data.kv)) if (!(await tx.objectStore('kv').get(k))) await tx.objectStore('kv').put(v, k);
+    for (const [k, v] of Object.entries(data.kv)) {
+      const cur = await tx.objectStore('kv').get(k);
+      if (k === 'imageCorrections' && Array.isArray(cur) && Array.isArray(v)) {
+        // Korrekturen beider Geräte zusammenführen (je Bild gewinnt die neuere)
+        const byKey = new Map<string, { key: string; updatedAt: number }>();
+        for (const c of [...cur, ...v] as { key: string; updatedAt: number }[]) if (!byKey.has(c.key) || byKey.get(c.key)!.updatedAt < c.updatedAt) byKey.set(c.key, c);
+        await tx.objectStore('kv').put([...byKey.values()], k);
+      } else if (!cur) await tx.objectStore('kv').put(v, k);
+    }
   }
   await tx.done;
+}
+
+/** Eindeutiger Schlüssel eines Lernereignisses (unabhängig von späteren Korrekturen der Zuordnung) */
+export function attemptKey(a: Attempt) {
+  const orig = (a.detail as { corrBase?: { itemId?: string } } | undefined)?.corrBase?.itemId;
+  return `${a.ts}|${orig ?? a.itemId}`;
 }
 
 function withoutId<T extends { id?: number }>(x: T): T {

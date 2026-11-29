@@ -5,7 +5,7 @@
 import type { Dataset, Edge } from '../data/dataset';
 import { FLAG_CAR, FLAG_MAIN } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
-import { compassName, type LngLat } from '../geo/geo';
+import { bearing, compassName, pointAlong, type LngLat } from '../geo/geo';
 import { canTraverse, turnAngle, type Step } from '../routing/graph';
 import { pickSimStart, type SimStart } from './routeTasks';
 
@@ -39,12 +39,27 @@ export function turnOf(angle: number): Turn {
 
 const drivable = (e: Edge, area: AreaFilter | null) => (e.flags & FLAG_CAR) !== 0 && (e.flags & FLAG_MAIN) !== 0 && e.cls !== 'service' && (!area || area.hasEdge(e));
 
-function stepHeading(ds: Dataset, s: Step) {
+/** Koordinaten eines Schritts in Fahrtrichtung */
+function stepCoords(ds: Dataset, s: Step): LngLat[] {
   const c = ds.edges[s.edge].coords;
-  const seq = s.forward ? c : c.slice().reverse();
-  const a = seq[Math.max(0, seq.length - 2)];
-  const b = seq[seq.length - 1];
-  return ((Math.atan2((b[0] - a[0]) * Math.cos((b[1] * Math.PI) / 180), b[1] - a[1]) * 180) / Math.PI + 360) % 360;
+  return s.forward ? c : c.slice().reverse();
+}
+
+/**
+ * Fahrtrichtung zu Beginn eines Schritts: Kurs vom Anfangsknoten zum Punkt nach `dist` Metern
+ * (robust gegen sehr kurze erste Teilstücke und Kurven direkt an der Kreuzung).
+ */
+export function headingAtStart(ds: Dataset, s: Step, dist = 40): number {
+  const c = stepCoords(ds, s);
+  const len = ds.edges[s.edge].len;
+  return bearing(c[0], pointAlong(c, Math.min(dist, Math.max(1, len))));
+}
+
+/** Fahrtrichtung am Ende eines Schritts (über die letzten `dist` Meter) */
+export function headingAtEnd(ds: Dataset, s: Step, dist = 40): number {
+  const c = stepCoords(ds, s);
+  const len = ds.edges[s.edge].len;
+  return bearing(pointAlong(c, Math.max(0, len - dist)), c[c.length - 1]);
 }
 
 export function generateTrack(ds: Dataset, opts: { area?: AreaFilter | null; maneuvers: number; rng?: () => number; avoid?: LngLat[]; fixedStart?: () => SimStart | null }): Track | null {
@@ -88,7 +103,8 @@ export function generateTrack(ds: Dataset, opts: { area?: AreaFilter | null; man
         // weiter geradeaus (gleiche Straße) oder abbiegen in eine benannte Straße
         next = straight && (rng() < 0.4 || !turns.length) ? straight : turns.length ? turns[Math.floor(rng() * turns.length)] : withAngle[Math.floor(rng() * withAngle.length)];
         if (!next.same || Math.abs(next.ang) >= 25) {
-          maneuvers.push({ node: v, turn: turnOf(next.ang), distBefore: dist, fromStreet: name(cur), toStreet: name(next.o), headingAfter: 0 });
+          // Himmelsrichtung direkt nach dem Abbiegen (dort wird danach gefragt)
+          maneuvers.push({ node: v, turn: turnOf(next.ang), distBefore: dist, fromStreet: name(cur), toStreet: name(next.o), headingAfter: headingAtStart(ds, next.o) });
           dist = 0;
         }
       }
@@ -96,7 +112,6 @@ export function generateTrack(ds: Dataset, opts: { area?: AreaFilter | null; man
       used.add(next.o.edge);
       dist += ds.edges[next.o.edge].len;
       cur = next.o;
-      if (maneuvers.length) maneuvers[maneuvers.length - 1].headingAfter = stepHeading(ds, cur);
     }
     if (!ok || maneuvers.length < opts.maneuvers) continue;
     // Abstände plausibel? (keine winzigen Teilstücke, Gesamtstrecke nicht zu kurz)
@@ -105,7 +120,9 @@ export function generateTrack(ds: Dataset, opts: { area?: AreaFilter | null; man
     const endPoint = cur.forward ? lastEdge.coords[lastEdge.coords.length - 1] : lastEdge.coords[0];
     const startNode = start.forward ? start.edge.from : start.edge.to;
     const startIt = ds.intersections.find((i) => i.n === startNode);
+    // Die Strecke beginnt am Anfangsknoten der Kante: Richtung dort (nicht in der Kantenmitte)
     start.point = ds.nodes[startNode];
+    start.heading = headingAtStart(ds, { edge: start.edge.id, forward: start.forward });
     const streetsVisited = [...new Set([start.edge.street, ...steps.map((s) => ds.edges[s.edge].street)].filter((x) => x >= 0))];
     return {
       start,
@@ -114,7 +131,7 @@ export function generateTrack(ds: Dataset, opts: { area?: AreaFilter | null; man
       maneuvers,
       endPoint,
       endStreet: name(cur),
-      endHeading: stepHeading(ds, cur),
+      endHeading: headingAtEnd(ds, cur),
       finalDist: dist,
       streetsVisited,
     };

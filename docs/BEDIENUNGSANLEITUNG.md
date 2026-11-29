@@ -23,6 +23,39 @@ Wöchentlich: **Einstellungen → Backup herunterladen**, Datei z. B. in deinen 
 * Weitere Werkzeuge: **„Straßen antippen“** (oder per Name hinzufügen) und **„Route“** (Start und Ziel antippen → alle Straßen der Strecke kommen dazu).
 * Das Gebiet ist danach überall voreingestellt (Startseite, Quiz, Kreuzungen, Route, Simulation) und lässt sich dort im Feld „Trainingsgebiet“ wechseln.
 
+## Straße des Tages (Startseite)
+
+* Jeden Tag eine andere Straße, für den ganzen Tag gleich; gezeigte Straßen kommen ein Jahr lang nicht wieder.
+* Erst selbst überlegen, wo sie liegt – dann „Auf der Karte zeigen“ oder „Jetzt üben“.
+* Die Namensherkunft steht nur da, wo sie in OpenStreetMap/Wikidata belegt ist (derzeit rund 50 Straßen). Sonst zeigt die Karte nur geprüfte Fakten aus den Geodaten (Lage, Länge, Verlauf, Querstraßen).
+
+## Tipps (💡)
+
+* Oben rechts in vielen Aufgaben. Jeder Druck deckt den nächsten, etwas deutlicheren Tipp auf – erst Umgebung (z. B. Bezirk), dann Zusammenhang (Querstraße), dann ein Kreis auf der Karte bzw. Antworten ausgeblendet, bei Namen zuletzt Buchstaben („F••••••••-E••••-Straße“).
+* Jeder Tipp kostet 10–25 % der Punkte (insgesamt höchstens 50 %). Mit Tipp gelöste Aufgaben zählen nicht als „selbstständig gelöst“ – „gefestigt“ wird eine Straße nur ohne Tipp. Fortschritt → „Selbstständig oder mit Tipp“ zeigt den Anteil.
+* Tipps lassen sich in den Einstellungen abschalten. In Simulationsstufe 7 gibt es bewusst keine.
+
+## Weiß nicht
+
+* Bei Namensaufgaben: „Weiß nicht“ → **„Nie gehört“** (Straße unbekannt) oder **„Komme nicht drauf“** (bekannt, aber der Name fehlt). Beides zählt 0 Punkte, das Tagestraining übt danach aber Unterschiedliches (Lage kennenlernen bzw. Namen aktiv abrufen).
+
+## Zurückblättern und „Auswertung am Ende“
+
+* Über der Frage stehen nummerierte Kreise (‹ 1 2 3 … ›): grün/orange/rot = gewertet, blau = beantwortet, grau = offen. Antippen springt zu einer bearbeiteten Aufgabe.
+* Beim Start (Quiz, Kreuzungen, Simulation) oder in den Einstellungen: **„Nach jeder Aufgabe“** – Lösung sofort, ältere Aufgaben nur noch ansehen (sonst würde die Lösung die Bewertung verfälschen). **„Am Ende (änderbar)“** – Antworten bleiben bis „Serie auswerten“ änderbar; jede Aufgabe wird genau einmal gewertet.
+* Streckenverfolgung (Stufe 4/6): Zwischenfragen werden sofort aufgelöst, der Verlauf links zeigt die bisherigen Anweisungen; Stufe 7 bewusst ohne Verlauf.
+
+## Karte maximieren
+
+* Schaltfläche mit den vier Ecken rechts unter dem Zoom. Die Karte füllt dann den ganzen Bildschirm; oben bleibt die Aufgabe als Kurzzeile, unten die Zeichen-/Rückgängig-Leiste. „Verkleinern“, die Zurück-Taste des Handys oder Esc kehren zurück – nichts geht verloren.
+* Zusätzlich lässt sich das Ergebnisfeld der Routen mit ▾ einklappen.
+
+## Straßenfoto falsch zugeordnet?
+
+* Nach einer Simulation mit Foto: „Foto falsch zugeordnet? Korrigieren“ – oder später unter Einstellungen → Straßenfotos → „Straßenfotos prüfen“.
+* 1) Auf der Karte tippen, wo das Foto wirklich entstand (die nächste Straße wird zugeordnet), 2) ggf. die richtige Straße wählen, optional „Blickrichtung passt nicht“ oder „Bild nicht mehr verwenden“, 3) „Betroffene Lernereignisse neu bewerten“. Die Vorschau zeigt vorher genau, was sich ändert.
+* Die Korrektur wird mit Original, Korrektur und Zeitpunkt gespeichert, gilt für künftige Simulationen und lässt sich wieder entfernen (dann gilt wieder die ursprüngliche Bewertung).
+
 ## Rückgängig statt Doppelbestätigung
 
 * Nach dem Antippen einer Antwort oder Kartenstelle läuft ein kurzer Balken (Standard 2,5 s). In der Zeit: **„↶ Rückgängig“**, einfach **eine andere Antwort/Stelle antippen** oder **„Jetzt werten“**.
@@ -35,6 +68,7 @@ Wöchentlich: **Einstellungen → Backup herunterladen**, Datei z. B. in deinen 
 ## Eigener Startpunkt
 
 * **Mehr → Startpunkte**: Namen frei wählen, dann **„Aktuellen Standort verwenden“** (GPS) oder den Ort auf der Karte antippen → Speichern. Grün markiert = der nächste befahrbare Straßenknoten, an dem Aufgaben beginnen.
+* **Startstraße** für „Route im Kopf“: automatisch die Straße, an der der Startpunkt liegt; unter „Ändern“ eine andere Straße am Startpunkt wählen oder „Keine Vorbelegung“. Sie wird als erste Straße vorausgefüllt und lässt sich mit ✕ entfernen.
 * Im Feld **„Start“** (Routen, Simulation) „Von Startpunkt: …“ wählen. Gilt für Routenaufgaben aller Art, „Route im Kopf“ und die Streckenverfolgung (Simulation Stufe 4–7).
 * Optional: „Routen im Tagestraining vom ausgewählten Startpunkt beginnen“.
 * Der Startpunkt wird nur auf diesem Gerät gespeichert.
@@ -62,7 +96,7 @@ Wöchentlich: **Einstellungen → Backup herunterladen**, Datei z. B. in deinen 
 | Stufe | Was du tust |
 |---|---|
 | 1 Straßenidentifikation | Luftbild/Foto: Welche Straße ist das? Hilfe: Auswahl → Eingabe mit Vorschlägen → freie Eingabe (Automatik reduziert die Hilfe bei guten Ergebnissen) |
-| 2 Räumliche Einordnung | Ohne Kompass: Himmelsrichtung, Stadtbezirk, nächste Hauptstraße, Position tippen |
+| 2 Orientierung auf der Karte | **Eine Aufgabe pro Ort**: Position tippen (erst „Ort ansehen“, dann Übersichtskarte), Himmelsrichtung, Stadtbezirk oder nächste Hauptstraße – ohne Kompass. Danach direkt „Nächste Aufgabe“. Die Aufgabenart richtet sich nach deinem bisher schwächsten Teil |
 | 3 Kreuzungsvorausschau | Du kennst Straße und FR: nächste Querstraße und wohin du beim Abbiegen kommst |
 | 4 Orientierung ohne Karte | Streckenbeschreibung mit Namen lesen → Endpunkt auf der Karte tippen |
 | 5 Route im Kopf | Start/Ziel nur als Namen → Straßenfolge eingeben → Prüfung auf der Karte |
@@ -78,7 +112,9 @@ Wöchentlich: **Einstellungen → Backup herunterladen**, Datei z. B. in deinen 
 5. **Zielsuche:** Ein Ziel wird nur genannt (z. B. „Kreuzung A / B“). Tippe zuerst auf der Karte, wo es liegt – danach wird es angezeigt.
 6. **Route zeichnen:** von deinem Standort in Fahrtrichtung zum Ziel. Wenden mitten auf der Straße, Einbahnstraßen und Abbiegeverbote werden geprüft.
 
-Mit dem Knopf „Luftbild/Karte“ oben links wechselst du die Ansicht. Mit einem Mapillary-Token (Einstellungen) gibt es deutlich mehr Straßenfotos.
+Mit dem Knopf „Luftbild/Karte“ oben links wechselst du die Ansicht. Mit einem Mapillary-Token (Einstellungen) gibt es deutlich mehr Straßenfotos. Verwendet werden nur Fotos mit berechneter Blickrichtung (keine 360°-Panoramen) – die Himmelsrichtung stimmt so mit dem Bild überein. Bei der Himmelsrichtung zeigt die Rückmeldung den Winkel (z. B. „93° = Osten“); liegt er nah an einer Grenze, zählen beide Nachbarrichtungen.
+
+**Falsch eingegebene Straßen:** Bei Freitext-Antworten zeigt die Karte nach der Auswertung die gesuchte Straße (grün) und deine Eingabe (rot gestrichelt) gemeinsam, mit kürzestem Abstand und Lage. Ist deine Eingabe nicht eindeutig einer Straße zuzuordnen, steht das dabei – es wird dann nichts geraten.
 
 ## Karte drehen
 

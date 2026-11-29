@@ -125,3 +125,25 @@ export function errorPatterns(items: LearnItem[]) {
   for (const i of items) for (const [k, v] of Object.entries(i.errors)) total[k] = (total[k] ?? 0) + v;
   return Object.entries(total).sort((a, b) => b[1] - a[1]);
 }
+
+
+/** Selbstständig gelöst vs. mit Tipp (letzte `days` Tage), je Modul */
+export function tipUsage(attempts: Attempt[], days = 30, now = Date.now()) {
+  const since = now - days * 86400000;
+  const rows = new Map<string, { module: string; total: number; tipped: number; selfOk: number; tipOk: number; giveUp: number }>();
+  for (const a of attempts) {
+    if (a.ts < since) continue;
+    const d = (a.detail ?? {}) as { tipCost?: number; giveUp?: string };
+    const r = rows.get(a.module) ?? { module: a.module, total: 0, tipped: 0, selfOk: 0, tipOk: 0, giveUp: 0 };
+    r.total++;
+    const tipped = typeof d.tipCost === 'number' && d.tipCost > 0;
+    if (tipped) r.tipped++;
+    if (a.score >= 0.7) {
+      if (tipped) r.tipOk++;
+      else r.selfOk++;
+    }
+    if (d.giveUp) r.giveUp++;
+    rows.set(a.module, r);
+  }
+  return [...rows.values()].sort((x, y) => y.total - x.total);
+}

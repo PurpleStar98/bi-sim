@@ -4,7 +4,7 @@ import { useDataset } from '../data/useDataset';
 import { ERROR_LABEL } from '../learning/quiz';
 import type { ItemKind, LearnItem } from '../learning/srs';
 import { allAttempts, allItems, allSessions, type Attempt, type Session } from '../storage/db';
-import { dailySeries, districtProgress, errorPatterns, overview, weakestItems } from '../stats/stats';
+import { dailySeries, districtProgress, errorPatterns, overview, weakestItems, tipUsage } from '../stats/stats';
 import { Card, ErrorBox, Loading, pct, secs } from '../components/ui';
 import { Page } from '../components/Layout';
 import { StatusLegend, StatusStack } from './DistrictsPage';
@@ -108,6 +108,8 @@ export function ProgressPage() {
     return { label: i === 0 ? 'diese W.' : `vor ${i} W.`, value: att.length ? att.filter((a) => a.score < 0.5).length / att.length : NaN };
   }).reverse();
   const profile = competenceProfile(buildKnowledge(ds, d.attempts, d.items), d.attempts);
+  const tips = tipUsage(d.attempts);
+  const MOD: Record<string, string> = { quiz: 'Straßenquiz', kreuzung: 'Kreuzungen & Netz', route: 'Routen', simulation: 'Simulation', stadtteil: 'Stadtbezirk' };
   return (
     <Page title="Fortschritt">
       <Card title="Kompetenzprofil" actions={<Link to="/uebersicht">Ortskenntnis-Karte</Link>}>
@@ -126,6 +128,37 @@ export function ProgressPage() {
             </div>
           ))}
         </div>
+      </Card>
+      <Card title="Selbstständig oder mit Tipp (30 Tage)" actions={<Link to="/bilder">Fotos prüfen</Link>}>
+        {tips.length === 0 ? (
+          <p className="muted small">Noch keine Antworten in den letzten 30 Tagen.</p>
+        ) : (
+          <table className="table" data-testid="tip-stats">
+            <thead>
+              <tr>
+                <th>Bereich</th>
+                <th className="num">Antworten</th>
+                <th className="num">mit Tipp</th>
+                <th className="num">richtig ohne Tipp</th>
+                <th className="num">richtig mit Tipp</th>
+                <th className="num">„Weiß nicht“</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tips.map((r) => (
+                <tr key={r.module}>
+                  <td>{MOD[r.module] ?? r.module}</td>
+                  <td className="num">{r.total}</td>
+                  <td className="num">{pct(r.tipped / r.total)}</td>
+                  <td className="num">{r.selfOk}</td>
+                  <td className="num">{r.tipOk}</td>
+                  <td className="num">{r.giveUp}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className="muted small">Mit Tipp gelöste Aufgaben zählen mit reduziertem Ergebnis und nicht für „gefestigt“. „Weiß nicht“ wird nach „nie gehört“ und „komme nicht drauf“ unterschieden (Fehlermuster).</p>
       </Card>
       <div className="grid-2">
         <Card title="Kenntnisbereiche (30 Tage)">

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { Dataset } from '../data/dataset';
-import { startNodeOf, useStartPoints, type StartPoint } from '../data/startPoints';
+import { startNodeOf, startStreetOf, useStartPoints, type StartPoint } from '../data/startPoints';
 import { useSettings } from '../settings/settings';
 
 /** Auswahl: zufälliger Start oder eigener Startpunkt (Auswahl wird gemerkt) */
@@ -35,11 +35,11 @@ export function StartSelect({ note }: { note?: string }) {
 
 /** Aktuell gewählter Startpunkt mit aufgelöstem Netzknoten (oder null für zufälligen Start) */
 // eslint-disable-next-line react-refresh/only-export-components
-export function useChosenStart(ds: Dataset | null): { sp: StartPoint; node: number } | null {
+export function useChosenStart(ds: Dataset | null): { sp: StartPoint; node: number; street: string | null } | null {
   const { settings } = useSettings();
   const { points } = useStartPoints();
   const sp = points?.find((p) => p.id === settings.startPointId);
   if (!ds || !sp) return null;
   const node = startNodeOf(ds, sp);
-  return node === null ? null : { sp, node };
+  return node === null ? null : { sp, node, street: startStreetOf(ds, sp) };
 }

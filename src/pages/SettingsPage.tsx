@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useSettings } from '../settings/settings';
 import { clearAll, exportAll, importAll, kvSet, requestPersistence, kvGet } from '../storage/db';
 import { Card, Segmented } from '../components/ui';
 import { Page } from '../components/Layout';
 import { MapillaryProvider } from '../streetview/provider';
+import { loadDataset } from '../data/dataset';
+import { reapplyAllCorrections } from '../learning/corrections';
 
 export function SettingsPage() {
   const { settings, update } = useSettings();
@@ -35,6 +38,13 @@ export function SettingsPage() {
     try {
       const data = JSON.parse(await f.text());
       await importAll(data, mode);
+      // Bildkorrekturen erneut auf die (ggf. zusammengeführten) Lernereignisse anwenden
+      try {
+        const ds = await loadDataset();
+        await reapplyAllCorrections(ds);
+      } catch {
+        /* Datensatz nicht verfügbar – Korrekturen bleiben gespeichert und werden bei der nächsten Korrektur angewendet */
+      }
       setMsg(`Backup eingespielt (${mode === 'merge' ? 'zusammengeführt' : 'ersetzt'}). Die Seite wird neu geladen …`);
       setTimeout(() => location.reload(), 1200);
     } catch (e) {
@@ -102,6 +112,15 @@ export function SettingsPage() {
           <Segmented ariaLabel="Bedenkzeit" value={String(settings.undoDelay)} onChange={(v) => update({ undoDelay: Number(v) })} options={[{ value: '0', label: 'aus' }, { value: '1500', label: '1,5 s' }, { value: '2500', label: '2,5 s' }, { value: '4000', label: '4 s' }]} />
           <p className="muted small">Nach dem Antippen einer Antwort oder Kartenstelle bleibt kurz Zeit für „Rückgängig“ oder eine andere Wahl. Die Antwortzeit wird ab dem Antippen gemessen.</p>
         </div>
+        <div className="field">
+          <span>Auswertung bei Aufgabenserien</span>
+          <Segmented ariaLabel="Auswertung" value={settings.seriesFeedback} onChange={(v) => update({ seriesFeedback: v })} options={[{ value: 'sofort', label: 'Nach jeder Aufgabe' }, { value: 'ende', label: 'Am Ende (änderbar)' }]} />
+          <p className="muted small">Zurückblättern ist immer möglich. „Nach jeder Aufgabe“: Lösung sofort, danach nur noch ansehen. „Am Ende“: Antworten bleiben bis zur Auswertung der Serie änderbar; jede Aufgabe wird genau einmal gewertet.</p>
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={settings.tipsEnabled} onChange={(e) => update({ tipsEnabled: e.target.checked })} data-testid="tips-enabled" /> Tipps während der Aufgaben anbieten
+        </label>
+        <p className="muted small">Jeder Tipp kostet 10–25 % der Punkte (höchstens 50 % je Aufgabe). Mit Tipp gelöste Aufgaben zählen nicht als „selbstständig gelöst“ – für „gefestigt“ ist eine Lösung ohne Tipp nötig.</p>
         <label className="field">
           <span>Dauer des Tagestrainings</span>
           <select value={settings.dailyMinutes} onChange={(e) => update({ dailyMinutes: Number(e.target.value) })}>
@@ -144,6 +163,9 @@ export function SettingsPage() {
           {tokenState && <span className="muted small">{tokenState}</span>}
         </div>
         <p className="muted small">Google Street View ist nicht eingebunden: Es erfordert ein Google-Cloud-Konto mit hinterlegter Zahlungsart und hat strengere Nutzungsbedingungen.</p>
+        <p className="small">
+          <Link to="/bilder" data-testid="link-images">Straßenfotos prüfen und Zuordnungen korrigieren</Link>
+        </p>
       </Card>
       <Card title="Daten, Backup & Wiederherstellung">
         <div id="backup" />

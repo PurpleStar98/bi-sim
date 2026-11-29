@@ -9,6 +9,7 @@ import { QuizRunner } from '../modules/QuizRunner';
 import { useSettings } from '../settings/settings';
 import { ErrorBox, Loading, Segmented } from '../components/ui';
 import { Page } from '../components/Layout';
+import { SeriesModeField } from '../components/SeriesModeField';
 import { Summary } from '../components/Summary';
 import { AreaSelect, useArea } from '../components/AreaSelect';
 
@@ -78,6 +79,7 @@ export function QuizPage() {
           <p className="muted">Dir wird ein Straßenname genannt. Tippe auf der beschriftungsfreien Karte auf die Stelle, an der du die Straße vermutest.</p>
           <AreaSelect ds={ds} value={areaKey} onChange={setAreaKey} />
           <DifficultySelect value={settings.quizDifficulty} onChange={(v) => update({ quizDifficulty: v })} />
+          <SeriesModeField />
           <div className="field">
             <span>Auswahl</span>
             <Segmented<SelectionMode> ariaLabel="Auswahlmodus" value={mode} onChange={setMode} options={(Object.keys(MODE_LABEL) as SelectionMode[]).map((m) => ({ value: m, label: MODE_LABEL[m] }))} />

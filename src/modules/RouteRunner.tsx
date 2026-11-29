@@ -7,7 +7,10 @@ import { useSessionLog } from '../learning/session';
 import { MapView, type MapHandle } from '../map/MapView';
 import { useOrientation } from '../map/useOrientation';
 import { describeRoute, evaluateRoute, formatDuration, type RouteFeedback } from '../routing/evaluate';
-import { nearestNode, pathGeometry, routeVia, type Step } from '../routing/graph';
+import { nearestNode, pathGeometry, routeVia, shortestPath, type Step } from '../routing/graph';
+import { tipsLocate, tipsRoute } from '../learning/tips';
+import { TipButton, TipList, useTips } from '../components/Tips';
+import { drawTips } from '../map/overlays';
 import { matchDrawing } from '../routing/mapMatch';
 import type { RouteTask } from '../tasks/routeTasks';
 import { OrientationBar, Segmented } from '../components/ui';
@@ -57,6 +60,23 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
   // bekannte Straßen beschriften – bei der Zielsuche nicht die Straßen am Ziel
   const targetStreets = useMemo(() => new Set(ds.intersections.find((i) => i.id === task.target.intersectionId)?.s ?? (task.target.street !== undefined ? [task.target.street] : [])), [ds, task]);
   const labels = useKnownLabels(ds, finding ? targetStreets : undefined);
+  const [sheetMin, setSheetMin] = useState(false);
+  // Tipps: Zielsuche (Eingrenzung) bzw. Routenplanung (tragende Straßen der schnellsten Route)
+  const keyStreets = useMemo(() => {
+    const p = shortestPath(ds, task.start.node, task.target.node, 'car-time', { startStep: task.startStep });
+    if (!p) return [];
+    const ends = new Set([...ds.adj[task.start.node], ...ds.adj[task.target.node]].map((e) => ds.edgeName(ds.edges[e])));
+    return [...new Set(describeRoute(ds, p.steps).filter((x) => x.len > 250 && x.name && !ends.has(x.name)).map((x) => x.name))];
+  }, [ds, task]);
+  const findTips = useTips(settings.tipsEnabled && locateTarget ? tipsLocate(ds, task.target.point, `${task.id}:find`) : [], `${task.id}:find`, !finding);
+  const routeTipList = useMemo(() => (settings.tipsEnabled ? tipsRoute(keyStreets) : []), [settings.tipsEnabled, keyStreets]);
+  const routeTips = useTips(routeTipList, `${task.id}:route`, !!fb);
+  const tips = finding ? findTips : routeTips;
+  useEffect(() => {
+    if (handle && finding) drawTips(handle, ds, findTips.used, { fit: true });
+    else handle?.clear('tips');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handle, finding, findTips.n]);
 
   // Neue Aufgabe: Eingaben zurücksetzen (nicht erst, wenn die Karte fertig geladen ist –
   // sonst gingen Eingaben verloren, die schon vor dem „load“-Ereignis gemacht wurden)
@@ -119,11 +139,12 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
   const findTarget = async (p: LngLat) => {
     const st = task.target.street !== undefined ? ds.streets[task.target.street] : null;
     const dist = task.target.kind === 'strasse' && st ? ds.distanceToStreet(p, st).dist : haversine(p, task.target.point);
-    const score = scoreFromDistance(dist, 60);
+    const raw = scoreFromDistance(dist, 60);
+    const score = findTips.apply(raw);
     setFound({ dist, score });
     onTargetFound?.(score);
     if (task.target.intersectionId) {
-      await recordAnswer({ id: `intersection:${task.target.intersectionId}`, kind: 'intersection', ref: `intersection:${task.target.intersectionId}`, label: task.target.label.replace(/^Kreuzung /, ''), module: 'route', score, ms: performance.now() - t0.current, slowMs: 30000, errorType: score < 0.5 ? 'falsche-gegend' : undefined });
+      await recordAnswer({ id: `intersection:${task.target.intersectionId}`, kind: 'intersection', ref: `intersection:${task.target.intersectionId}`, label: task.target.label.replace(/^Kreuzung /, ''), module: 'route', score, ms: performance.now() - t0.current, slowMs: 30000, errorType: score < 0.5 ? 'falsche-gegend' : undefined, detail: findTips.detail(raw) });
     }
     t0.current = performance.now();
     if (handle) {
@@ -190,13 +211,18 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
     }
     const res = evaluateRoute(ds, steps, task.start.node, task.target.node, { ...ctx, startStep: task.startStep });
     res.notes.push(...extraNotes);
+    const rawScore = res.score;
+    if (res.score !== null && routeTips.used.length) {
+      res.score = routeTips.apply(res.score);
+      res.notes.push(`Mit ${routeTips.used.length} Tipp(s): ${Math.round(rawScore! * 100)} % → ${Math.round(res.score * 100)} %`);
+    }
     const ms = performance.now() - t0.current;
     if (res.score !== null) {
       await recordAnswer({
         id: `route:${task.id}`, kind: 'route', ref: task.id, label: `${task.start.label} → ${task.target.label}`, district: task.district ?? ds.districtOf(task.start.point) ?? undefined,
         module: 'route', score: res.score, ms, slowMs: 240000, errorType: res.score < 0.5 ? (!res.reachedTarget ? 'nicht-erreicht' : res.turnIssues.length || res.onewayViolations.length ? 'route-unfahrbar' : 'umweg') : undefined,
         streets: [...new Set((res.references[0]?.steps ?? []).map((s) => ds.edges[s.edge].street).filter((x) => x >= 0))].filter((i) => (res.references[0]?.steps ?? []).reduce((a, st) => a + (ds.edges[st.edge].street === i ? ds.edges[st.edge].len : 0), 0) >= 150).map((i) => ds.streets[i].id),
-        detail: { input, ratio: res.ratioLen, len: Math.round(res.user.len) },
+        detail: { input, ratio: res.ratioLen, len: Math.round(res.user.len), ...routeTips.detail(rawScore ?? 0) },
       });
       session.log(res.score, ms);
       await session.finish();
@@ -239,6 +265,12 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
             <span className="dot" style={{ background: '#e03131' }} /> <strong data-testid="route-target">{task.target.label}</strong>
           </div>
           {info}
+          {!fb && tips.count > 0 && (
+            <div className="row">
+              <TipButton ctl={tips} />
+            </div>
+          )}
+          <TipList ctl={tips} />
           {finding ? (
             <div className="task-hint strong-hint" data-testid="find-hint">
               Wo liegt das Ziel? Tippe es zuerst auf der Karte an – danach zeichnest du die Route.
@@ -270,7 +302,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
           </div>
         )}
       </div>
-      <MapView ds={ds} onReady={setHandle} onClick={onClick} drawMode={!fb && !finding && input === 'draw' && drawing} onStroke={onStroke} allowRotate={orient.allowRotate} className="trainer-map" imagery={settings.imagery} streetLabels={labels}>
+      <MapView ds={ds} onReady={setHandle} onClick={onClick} drawMode={!fb && !finding && input === 'draw' && drawing} onStroke={onStroke} allowRotate={orient.allowRotate} className="trainer-map" imagery={settings.imagery} streetLabels={labels} maxTitle={<>{task.start.label} → {finding ? 'Ziel suchen' : task.target.label}</>}>
         <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable headingLabel={heading != null ? (headingLabel ?? 'Fahrtrichtung') : 'Ziel oben'} onRotate={orient.rotate} imagery={settings.imagery} onImagery={(v) => update({ imagery: v })} />
       </MapView>
       {finding && <UndoBar ctl={pendingCtl} />}
@@ -309,10 +341,13 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
         </div>
       )}
       {fb && (
-        <div className={`sheet tone-${scoreTone}`} data-testid="route-feedback">
+        <div className={`sheet tone-${scoreTone} ${sheetMin ? 'collapsed' : ''}`} data-testid="route-feedback">
           <div className="sheet-head">
             <strong>{fb.verdict}</strong>
             {fb.score !== null && <span>{Math.round(fb.score * 100)} %</span>}
+            <button type="button" className="icon-btn sheet-toggle" onClick={() => setSheetMin((m) => !m)} aria-expanded={!sheetMin} aria-label={sheetMin ? 'Details zeigen' : 'Details ausblenden (mehr Karte)'} data-testid="sheet-toggle">
+              {sheetMin ? '▴' : '▾'}
+            </button>
           </div>
           <ul className="feedback-list">
             <li>
