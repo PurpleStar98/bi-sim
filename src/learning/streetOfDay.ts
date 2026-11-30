@@ -9,6 +9,7 @@
  * die Namensherkunft laut OSM-Tag name:etymology(:wikidata) mit Beschreibung aus Wikidata. Nichts wird erfunden.
  */
 import { dataUrl, FLAG_CAR, type Dataset, type Street } from '../data/dataset';
+import type { AreaFilter } from '../data/areas';
 import { axisName } from '../geo/heading';
 import { kvGet, kvSet } from '../storage/db';
 import { cityRelation } from './tips';
@@ -46,40 +47,46 @@ export function hasNameInfo(info: StreetInfoFile | null, s: Street): boolean {
   return !!x && (!!(x.q && info!.entities[x.q]) || !!x.et);
 }
 
-/** Kandidaten: sinnvolle, befahrbare Straßen; feste Reihenfolge (unabhängig von Ladereihenfolge) */
-export function candidatePool(ds: Dataset): Street[] {
-  return ds.streets.filter((s) => s.len >= 250 && s.rank <= 4 && s.e.some((i) => ds.edges[i].flags & FLAG_CAR)).sort((a, b) => (a.id < b.id ? -1 : 1));
-}
-
 export interface DayPick {
   day: string;
   id: string;
+  /** Trainingsgebiet, für das die Straße gewählt wurde ('' = ganz Bielefeld) */
+  area?: string;
 }
 
-/** Straße für einen Tag (rein, deterministisch; ohne Speicherzugriff) */
-export function pickStreetOfDay(ds: Dataset, info: StreetInfoFile | null, day: string, history: DayPick[]): Street | null {
-  const prev = history.find((h) => h.day === day);
+/** Kandidaten: sinnvolle, befahrbare Straßen im Trainingsgebiet; feste Reihenfolge (unabhängig von Ladereihenfolge) */
+export function candidatePool(ds: Dataset, area?: AreaFilter | null): Street[] {
+  return ds.streets.filter((s) => s.len >= 250 && s.rank <= 4 && s.e.some((i) => ds.edges[i].flags & FLAG_CAR) && (!area || area.hasStreet(s))).sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+/** Straße für einen Tag und ein Gebiet (rein, deterministisch; ohne Speicherzugriff) */
+export function pickStreetOfDay(ds: Dataset, info: StreetInfoFile | null, day: string, history: DayPick[], area?: AreaFilter | null): Street | null {
+  const areaKey = area?.key ?? '';
+  const prev = history.find((h) => h.day === day && (h.area ?? '') === areaKey);
   if (prev) {
     const s = ds.streets.find((x) => x.id === prev.id);
-    if (s) return s;
+    if (s && (!area || area.hasStreet(s))) return s;
   }
-  const all = candidatePool(ds);
+  let all = candidatePool(ds, area);
+  // sehr kleine Gebiete: auch kürzere Straßen zulassen (immer innerhalb des Gebiets)
+  if (all.length < 10 && area) all = ds.streets.filter((s) => area.hasStreet(s) && s.e.some((i) => ds.edges[i].flags & FLAG_CAR)).sort((a, b) => (a.id < b.id ? -1 : 1));
   if (!all.length) return null;
   const recent = new Set(history.filter((h) => h.day !== day).slice(-365).map((h) => h.id));
   const fresh = all.filter((s) => !recent.has(s.id));
   const pool = fresh.length ? fresh : all;
   const withInfo = pool.filter((s) => hasNameInfo(info, s));
-  const h = hash(day);
+  const h = hash(`${day}|${areaKey}`);
   const src = withInfo.length && h % 3 === 0 ? withInfo : pool;
-  return src[hash(`${day}#`) % src.length];
+  return src[hash(`${day}#${areaKey}`) % src.length];
 }
 
-/** Gespeicherte Wahl laden bzw. für heute festlegen */
-export async function streetOfToday(ds: Dataset, info: StreetInfoFile | null, now = new Date()): Promise<Street | null> {
+/** Gespeicherte Wahl laden bzw. für heute (und dieses Gebiet) festlegen */
+export async function streetOfToday(ds: Dataset, info: StreetInfoFile | null, area?: AreaFilter | null, now = new Date()): Promise<Street | null> {
   const day = localDay(now);
   const hist = await kvGet<DayPick[]>('streetOfDay', []);
-  const s = pickStreetOfDay(ds, info, day, hist);
-  if (s && !hist.some((h) => h.day === day)) await kvSet('streetOfDay', [...hist, { day, id: s.id }].slice(-400));
+  const s = pickStreetOfDay(ds, info, day, hist, area);
+  const areaKey = area?.key ?? '';
+  if (s && !hist.some((h) => h.day === day && (h.area ?? '') === areaKey && h.id === s.id)) await kvSet('streetOfDay', [...hist.filter((h) => !(h.day === day && (h.area ?? '') === areaKey)), { day, id: s.id, area: areaKey }].slice(-400));
   return s;
 }
 

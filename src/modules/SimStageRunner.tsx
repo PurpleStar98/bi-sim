@@ -21,7 +21,9 @@ import { pathGeometry } from '../routing/graph';
 import { useSettings } from '../settings/settings';
 import { kvGet, kvSet } from '../storage/db';
 import type { StreetImage } from '../streetview/provider';
-import { generateRouteTask, nextCrossing, type RouteTask, type SimStart } from '../tasks/routeTasks';
+import { generateRouteTask, type RouteTask, type SimStart } from '../tasks/routeTasks';
+import { crossingInArea, mainRoadQuestion, nearbyNames } from '../tasks/simQuestions';
+import { inArea } from '../data/scope';
 import { generateTrack, maneuverText, startText, fmtDist, type Track } from '../tasks/track';
 import { NameInput } from '../components/NameInput';
 import { OrientationBar } from '../components/ui';
@@ -203,7 +205,7 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
     findSimStart(ds, area, settings, useStreetView).then(async (r) => {
       if (!alive) return;
       if (stage === 2 && r.start) {
-        const avail = ['position', 'richtung', ...(ds.districtOf(r.start.point) ? ['bezirk'] : []), ...(mainRoadQuestion(ds, r.start) ? ['hauptstrasse'] : [])];
+        const avail = ['position', 'richtung', ...(ds.districtOf(r.start.point) ? ['bezirk'] : []), ...(mainRoadQuestion(ds, r.start, area) ? ['hauptstrasse'] : [])];
         const k = await pickStage2Kind(avail);
         if (!alive) return;
         setKind2(k);
@@ -223,15 +225,16 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
     if (!start || (stage === 2 && !kind2)) return [];
     const s = start.street;
     const tipsOn = settings.tipsEnabled;
-    const nearNames = shuffle([...new Set(ds.streets.filter((x) => x.name !== s.name && !x.dup && haversine(x.c, start.point) < 1500).map((x) => x.name))]).slice(0, 3);
+    // Ablenkoptionen nur aus dem Trainingsgebiet
+    const nearNames = nearbyNames(ds, start.point, [s.name], area);
     const qs: Q[] = [];
     const streetTips = (st: Street, options: string[], h: Help, exclude: string[] = [], showDistrict = true): Tip[] => {
       if (!tipsOn) return [];
       if (h === 'auswahl') {
-        const ctx = tipsNameStreet(ds, st, { at: start.point, exclude, showDistrict }).filter((t) => t.kind !== 'name');
+        const ctx = tipsNameStreet(ds, st, { at: start.point, exclude, showDistrict, area }).filter((t) => t.kind !== 'name');
         return [...ctx, ...tipsEliminate(options.map((o) => ({ correct: o === st.name })), `${st.id}:${stage}`)];
       }
-      return tipsNameStreet(ds, st, { at: start.point, exclude, showDistrict });
+      return tipsNameStreet(ds, st, { at: start.point, exclude, showDistrict, area });
     };
     if (stage === 1) {
       const options = shuffle([s.name, ...nearNames]);
@@ -245,16 +248,17 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
         qs.push({ key: 'bezirk', text: 'In welchem Stadtbezirk bist du?', kind: 'district', correct: [truth], options, error: 'falsch-eingeordnet', tips: tipsOn ? [...tipsDistrict(ds, start.point, s, truth), ...tipsEliminate(options.map((o) => ({ correct: o === truth })), `bez:${start.edge.id}`, 0.1)] : [] });
       }
       if (kind2 === 'hauptstrasse') {
-        const m = mainRoadQuestion(ds, start)!;
+        const m = mainRoadQuestion(ds, start, area)!;
         qs.push({ key: 'hauptstrasse', text: 'Welche Hauptverkehrsstraße liegt dir am nächsten?', kind: 'choice', correct: [m.truth.name], options: m.options, error: 'falsch-eingeordnet', tips: tipsOn ? tipsMainRoad(ds, start.point, m.truth, m.options.map((o) => ({ correct: o === m.truth.name })), `hs:${start.edge.id}`) : [] });
       }
       if (kind2 === 'position') qs.push({ key: 'position', text: 'Wo in Bielefeld bist du? Tippe auf die Übersichtskarte.', kind: 'tap', error: 'position-falsch', tips: tipsOn ? tipsPosition(ds, start.point, `${start.edge.id}`, { street: s }) : [] });
     } else {
-      const nc = nextCrossing(ds, start);
+      // Querstraße nur, wenn sie im Trainingsgebiet liegt (sonst Ersatzfrage)
+      const nc = crossingInArea(ds, start, area);
       if (nc) {
         const cn = [...new Set(nc.streets.map((i) => ds.streets[i].name))];
         const target = ds.streets[nc.streets[0]];
-        const opts = shuffle([cn[0], ...shuffle([...new Set(ds.streets.filter((x) => !cn.includes(x.name) && x.name !== s.name && haversine(x.c, start.point) < 1200).map((x) => x.name))]).slice(0, 3)]);
+        const opts = shuffle([cn[0], ...nearbyNames(ds, start.point, [...cn, s.name], area)]);
         qs.push({ key: 'naechste', text: `Welche Straße kreuzt als Nächstes (nach ca. ${fmtDist(nc.dist + 20)})?`, kind: 'street', correct: cn, options: opts, help, error: 'kreuzung-nicht-erkannt', street: target, tips: streetTips(target, opts, help, [s.name, ...cn.slice(1)], false) });
         // Abbiegen an dieser Kreuzung
         const node = nc.node;
@@ -266,7 +270,8 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
             const other = e.from === node ? e.coords[Math.min(1, e.coords.length - 1)] : e.coords[Math.max(0, e.coords.length - 2)];
             const a = ((bearing(ds.nodes[node], other) - inB + 540) % 360) - 180;
             return { name: ds.streets[e.street].name, street: ds.streets[e.street], a };
-          });
+          })
+          .filter((t) => inArea(area, t.street));
         const right = turns.filter((t) => t.a > 35 && t.a < 145);
         const left = turns.filter((t) => t.a < -35 && t.a > -145);
         const side = right.length === 1 ? { dir: 'rechts', t: right[0] } : left.length === 1 ? { dir: 'links', t: left[0] } : null;
@@ -281,7 +286,7 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
       }
     }
     return qs;
-  }, [ds, start, stage, help, kind2, settings.tipsEnabled]);
+  }, [ds, area, start, stage, help, kind2, settings.tipsEnabled]);
 
   const series = useSeries<QEntry>(Math.max(1, questions.length), mode);
   const { idx, entries } = series;
@@ -609,25 +614,14 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
   );
 }
 
-/** Frage „nächste Hauptstraße“ nur, wenn eindeutig (deutlich näher als die zweitnächste) */
-function mainRoadQuestion(ds: Dataset, start: SimStart): { truth: Street; options: string[] } | null {
-  const s = start.street;
-  const major = ds.streets.filter((x) => x.rank <= 2 && x.name !== s.name && !x.dup);
-  const byDist = major.map((x) => ({ x, d: ds.distanceToStreet(start.point, x).dist })).sort((a, b) => a.d - b.d);
-  if (byDist.length < 4 || byDist[1].d - byDist[0].d <= 300) return null;
-  // Optionen ohne Namensdoppel
-  const opts = [byDist[0].x.name];
-  for (const y of shuffle(byDist.slice(3, 14))) if (!opts.includes(y.x.name) && opts.length < 4) opts.push(y.x.name);
-  return opts.length >= 4 ? { truth: byDist[0].x, options: shuffle(opts) } : null;
-}
-
 // ------------------------------------------------------------ Stufe 5: mentale Route
 
 function MentalStage({ ds, area, embedded, onDone, fixedStart }: Props) {
   const [task, setTask] = useState<RouteTask | null | undefined>(undefined);
   useEffect(() => {
     const from = fixedStart ? { node: fixedStart.node } : undefined;
-    const t = generateRouteTask(ds, { difficulty: 1, area, intersectionsOnly: true, from }) ?? generateRouteTask(ds, { difficulty: 1, intersectionsOnly: true, from });
+    // nur im Trainingsgebiet (kein Ausweichen auf ganz Bielefeld); vom Startpunkt aus ggf. größere Entfernung
+    const t = generateRouteTask(ds, { difficulty: 1, area, intersectionsOnly: true, from }) ?? generateRouteTask(ds, { difficulty: 2, area, intersectionsOnly: true, from, range: [300, 20000] });
     setTask(t && fixedStart ? { ...t, start: { ...t.start, label: fixedStart.label } } : t);
   }, [ds, area, fixedStart]);
   if (task === undefined) return <div className="loading">Suche Start und Ziel …</div>;
@@ -667,7 +661,8 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
   useEffect(() => {
     kvGet<SimHistoryEntry[]>('simHistory', []).then((h) => {
       const fs = fixedStart ? () => simStartAt(ds, fixedStart.node) : undefined;
-      const t = generateTrack(ds, { area: fs ? null : area, maneuvers: nMan, avoid: h.slice(-40).map((x) => x.point), fixedStart: fs }) ?? (fs ? null : generateTrack(ds, { maneuvers: nMan }));
+      // Strecke immer im Trainingsgebiet (auch ab eigenem Startpunkt); kein Ausweichen auf ganz Bielefeld
+      const t = generateTrack(ds, { area, maneuvers: nMan, avoid: h.slice(-40).map((x) => x.point), fixedStart: fs }) ?? generateTrack(ds, { area, maneuvers: Math.max(2, nMan - 2), fixedStart: fs });
       setTrack(t && fixedStart ? { ...t, startLabel: fixedStart.label } : t);
       t0.current = performance.now();
     });

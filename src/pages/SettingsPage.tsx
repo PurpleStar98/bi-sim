@@ -1,56 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSettings } from '../settings/settings';
-import { clearAll, exportAll, importAll, kvSet, requestPersistence, kvGet } from '../storage/db';
 import { Card, Segmented } from '../components/ui';
 import { Page } from '../components/Layout';
 import { MapillaryProvider } from '../streetview/provider';
-import { loadDataset } from '../data/dataset';
-import { reapplyAllCorrections } from '../learning/corrections';
+import { BackupPanel } from '../components/BackupPanel';
+import { backupManager } from '../storage/backup';
 
 export function SettingsPage() {
   const { settings, update } = useSettings();
   const [msg, setMsg] = useState<string | null>(null);
-  const [persisted, setPersisted] = useState<boolean | null>(null);
-  const [lastBackup, setLastBackup] = useState(0);
   const [tokenState, setTokenState] = useState<string | null>(null);
-  const [mode, setMode] = useState<'merge' | 'replace'>('merge');
-  const file = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    navigator.storage?.persisted?.().then(setPersisted).catch(() => {});
-    kvGet<number>('lastBackup', 0).then(setLastBackup);
-  }, []);
-
-  const doExport = async () => {
-    const data = await exportAll();
-    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `bi-sim-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    const now = Date.now();
-    await kvSet('lastBackup', now);
-    setLastBackup(now);
-    setMsg(`Backup mit ${data.items.length} Lernobjekten und ${data.attempts.length} Antworten erstellt.`);
-  };
-  const doImport = async (f: File) => {
-    try {
-      const data = JSON.parse(await f.text());
-      await importAll(data, mode);
-      // Bildkorrekturen erneut auf die (ggf. zusammengeführten) Lernereignisse anwenden
-      try {
-        const ds = await loadDataset();
-        await reapplyAllCorrections(ds);
-      } catch {
-        /* Datensatz nicht verfügbar – Korrekturen bleiben gespeichert und werden bei der nächsten Korrektur angewendet */
-      }
-      setMsg(`Backup eingespielt (${mode === 'merge' ? 'zusammengeführt' : 'ersetzt'}). Die Seite wird neu geladen …`);
-      setTimeout(() => location.reload(), 1200);
-    } catch (e) {
-      setMsg(`Import fehlgeschlagen: ${(e as Error).message}`);
-    }
-  };
   const testToken = async () => {
     setTokenState('Prüfe …');
     try {
@@ -167,40 +127,25 @@ export function SettingsPage() {
           <Link to="/bilder" data-testid="link-images">Straßenfotos prüfen und Zuordnungen korrigieren</Link>
         </p>
       </Card>
-      <Card title="Daten, Backup & Wiederherstellung">
+      <Card title="Datensicherung">
         <div id="backup" />
-        <p className="muted small">
-          Dein Lernstand liegt ausschließlich in diesem Browser (IndexedDB). Werden Browserdaten gelöscht oder wechselst du das Gerät, ist er weg – erstelle deshalb regelmäßig ein Backup (eine JSON-Datei) und spiele es auf dem neuen Gerät ein.
-          {lastBackup ? ` Letztes Backup: ${new Date(lastBackup).toLocaleDateString('de-DE')}.` : ' Bisher kein Backup erstellt.'}
-        </p>
-        <div className="row wrap">
-          <button type="button" className="btn primary" onClick={doExport} data-testid="export">
-            Backup herunterladen
-          </button>
-          <button type="button" className="btn" onClick={() => file.current?.click()}>
-            Backup einspielen …
-          </button>
-          <input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && doImport(e.target.files[0])} data-testid="import-file" />
-          <Segmented small ariaLabel="Importmodus" value={mode} onChange={setMode} options={[{ value: 'merge', label: 'Zusammenführen' }, { value: 'replace', label: 'Ersetzen' }]} />
-        </div>
-        <div className="row wrap">
-          <button type="button" className="btn" onClick={async () => setPersisted(await requestPersistence())} disabled={persisted === true}>
-            {persisted ? 'Dauerhafte Speicherung aktiv' : 'Dauerhafte Speicherung anfordern'}
-          </button>
-          <button
-            type="button"
-            className="btn danger"
-            onClick={async () => {
-              if (confirm('Wirklich den gesamten Lernstand löschen? Das kann nicht rückgängig gemacht werden.')) {
-                await clearAll();
-                setMsg('Alle Daten gelöscht.');
-                setTimeout(() => location.reload(), 800);
-              }
-            }}
-          >
-            Alles löschen
-          </button>
-        </div>
+        <BackupPanel />
+      </Card>
+      <Card title="Daten löschen">
+        <p className="muted small">Löscht den gesamten Lernstand auf diesem Gerät. Vorher wird automatisch eine Rückfallkopie angelegt (Wiederherstellen → „Stand vor der letzten Wiederherstellung/Löschung“).</p>
+        <button
+          type="button"
+          className="btn danger"
+          onClick={async () => {
+            if (confirm('Wirklich den gesamten Lernstand löschen? Eine Rückfallkopie bleibt auf diesem Gerät erhalten.')) {
+              await backupManager.clearAllSafely();
+              setMsg('Alle Daten gelöscht.');
+              setTimeout(() => location.reload(), 800);
+            }
+          }}
+        >
+          Alles löschen
+        </button>
       </Card>
     </Page>
   );

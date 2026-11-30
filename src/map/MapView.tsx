@@ -151,6 +151,9 @@ export function MapView(props: Props) {
   const [styleKind, setStyleKind] = useState<'online' | 'offline' | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
   const [maxed, setMaxed] = useState(false);
+  /** maximierte Karte: Antwortleiste unten ein-/ausblenden */
+  const [dockHidden, setDockHidden] = useState(false);
+  const [hasDock, setHasDock] = useState(false);
   const maxBtn = useRef<HTMLButtonElement | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const toggleMaxRef = useRef(() => setMaxed((m) => !m));
@@ -326,17 +329,11 @@ export function MapView(props: Props) {
         const w = container.current?.clientWidth ?? 400;
         const h = container.current?.clientHeight ?? 600;
         const pad = Math.min(opts.padding ?? 50, w / 5, h / 6);
-        // Bei eingeblendetem Ergebnisfeld: unten (Handy) bzw. rechts (Desktop) Platz lassen
-        const wide = w >= 700;
-        // top: Platz für die Ausrichtungsleiste; bar: Werkzeugleiste unten
-        const top = pad + 44;
-        const padding = opts.sheet
-          ? wide
-            ? { top, left: pad, bottom: pad, right: Math.min(470, w / 2) }
-            : { top, left: pad, right: pad, bottom: Math.min(h * 0.5, h - top - pad - 60) }
-          : opts.bar
-            ? { top, left: pad, right: pad, bottom: Math.min(wide ? pad + 70 : pad + 130, h / 3) }
-            : { top, left: pad, right: pad, bottom: pad };
+        // Antworten/Rückmeldungen liegen seit v0.5 neben bzw. unter der Karte – Platz frei halten muss man
+        // nur noch bei maximierter Karte (dort liegt die Antwortleiste unten über der Karte)
+        const overlay = typeof document !== 'undefined' && document.body.classList.contains('map-maximized') && !document.body.classList.contains('max-dock-hidden');
+        const top = pad + 44; // Ausrichtungsleiste
+        const padding = overlay && (opts.sheet || opts.bar) ? { top: top + 48, left: pad, right: pad, bottom: Math.min(h * 0.4, h - top - pad - 60) } : { top, left: pad, right: pad, bottom: pad };
         map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding, maxZoom: opts.maxZoom ?? 17, bearing: opts.bearing ?? map.getBearing(), duration: opts.duration ?? 500 });
       },
       metersPerPixel() {
@@ -367,9 +364,20 @@ export function MapView(props: Props) {
       reapplyOverlays(map);
       knownRef.current(map);
     });
+    // Quellenangabe auf schmalen Karten eingeklappt halten (über ⓘ jederzeit aufklappbar)
+    let attribTouched = false;
+    const collapseAttrib = () => {
+      if (attribTouched || (container.current?.clientWidth ?? 0) >= 640) return;
+      const el = container.current?.querySelector('.maplibregl-ctrl-attrib');
+      el?.classList.remove('maplibregl-compact-show');
+      el?.removeAttribute('open');
+    };
+    container.current.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest?.('.maplibregl-ctrl-attrib-button')) attribTouched = true;
+    });
+    map.on('styledata', () => setTimeout(collapseAttrib, 0));
     map.once('load', () => {
-      // Quellenangabe auf schmalen Karten eingeklappt starten (über ⓘ jederzeit sichtbar)
-      if ((container.current?.clientWidth ?? 0) < 640) container.current?.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
+      collapseAttrib();
       propsRef.current.onReady?.(handle);
     });
     return () => {
@@ -416,6 +424,7 @@ export function MapView(props: Props) {
     requestAnimationFrame(() => map?.resize());
     if (!maxed) return;
     document.body.classList.add('map-maximized');
+    setHasDock(!!wrapRef.current?.closest('.trainer')?.querySelector(':scope > .choices, :scope > .sheet, :scope > .action-bar'));
     // Zurück-Taste (Android) verkleinert die Karte statt die Seite zu verlassen
     let pushed = false;
     try {
@@ -435,6 +444,8 @@ export function MapView(props: Props) {
     window.addEventListener('keydown', onKey);
     return () => {
       document.body.classList.remove('map-maximized');
+      document.body.classList.remove('max-dock-hidden');
+      setDockHidden(false);
       window.removeEventListener('popstate', onPop);
       window.removeEventListener('keydown', onKey);
       if (pushed && history.state?.bisimMapMax) history.back();
@@ -596,6 +607,20 @@ export function MapView(props: Props) {
       {maxed && (
         <div className="max-strip" data-testid="max-strip">
           <span className="max-title">{props.maxTitle ?? 'Karte maximiert'}</span>
+          {hasDock && (
+            <button
+              type="button"
+              className="btn max-dock"
+              aria-pressed={!dockHidden}
+              onClick={() => {
+                document.body.classList.toggle('max-dock-hidden', !dockHidden);
+                setDockHidden(!dockHidden);
+              }}
+              data-testid="max-dock"
+            >
+              {dockHidden ? 'Antworten ▴' : 'Antworten ▾'}
+            </button>
+          )}
           <button type="button" className="btn small" onClick={() => setMaxed(false)} data-testid="map-restore">
             Verkleinern
           </button>

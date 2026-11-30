@@ -13,13 +13,15 @@ export function HelpPage() {
           <li><strong>Straßenquiz</strong>: Straßenname lesen, auf der unbeschrifteten Karte antippen. Zoomen/Verschieben ist erlaubt.</li>
           <li><strong>Route</strong>: Start (grün) und Ziel (rot) verbinden. Beim Zeichnen schaltet der Knopf unten zwischen „Zeichnen“ und „Karte bewegen“ um.</li>
           <li><strong>Simulation</strong>: unbekannter Startpunkt im Luftbild (oder Straßenfoto), in Fahrtrichtung (FR) gedreht – Straße erkennen, Lage bestimmen, dann ein genanntes Ziel auf der Karte suchen und die Route zeichnen.</li>
-          <li><strong>Trainingsgebiete</strong>: Bezirke kombinieren oder einen eigenen Umriss ziehen; das gewählte Gebiet gilt für alle Trainings.</li>
+          <li><strong>Trainingsgebiete</strong>: Bezirke kombinieren oder einen eigenen Umriss ziehen; das gewählte Gebiet gilt verbindlich für alle Trainings, Antwortoptionen, Statistiken und die Prognose. Eine Straße gehört dazu, wenn mind. ein Viertel ihrer Länge im Gebiet liegt.</li>
           <li><strong>Kreuzungen</strong> und <strong>Stadtbezirke</strong>: gezieltes Training des Straßennetzes.</li>
           <li>Kartenausrichtung unten links: „N oben“, „Richtung oben“ oder „Drehen“ (zwei Finger). Der Kompass oben rechts stellt Norden wieder her.</li>
-          <li><strong>Karte maximieren</strong>: Schaltfläche mit den vier Ecken unter dem Zoom (oder Zurück-Taste/Esc zum Verkleinern) – Aufgabe und Eingaben bleiben erhalten.</li>
+          <li><strong>Antworten und Karte</strong>: Antworten und Rückmeldungen stehen unter der Karte (Querformat/PC: daneben) und verdecken sie nie. <strong>Karte maximieren</strong>: Schaltfläche mit den vier Ecken unter dem Zoom – die Antworten bleiben unten erreichbar und lassen sich mit „Antworten ▾“ einklappen (Zurück-Taste/Esc verkleinert). Aufgabe und Eingaben bleiben erhalten.</li>
           <li><strong>Tipps</strong> (💡): gestufte Hilfen je Aufgabe, jeder Tipp kostet 10–25 % (höchstens 50 %). Mit Tipp gelöst zählt nicht als „gefestigt“.</li>
           <li><strong>Zurückblättern</strong>: ‹ 1 2 3 › über der Frage. Bei „Auswertung am Ende“ (Start-Einstellungen) bleiben Antworten bis zur Auswertung änderbar.</li>
           <li><strong>Straßenfoto falsch zugeordnet?</strong> Nach der Aufgabe „Korrigieren“ oder unter Einstellungen → „Straßenfotos prüfen“.</li>
+          <li><strong>Datensicherung</strong>: automatisch nach jeder Änderung auf dem Gerät; zusätzlich in eine selbst gewählte Datei (Einstellungen → Datensicherung → „Sicherungsdatei wählen“), die immer überschrieben wird. Der Status steht auf der Startseite. Wiederherstellen: Einstellungen → Datensicherung → „Wiederherstellen …“.</li>
+          <li><strong>Lernprognose</strong> (Startseite): wann alle Straßen des Trainingsgebiets gefestigt sind – aus deinem Netto-Lerntempo der letzten 14 Tage, mit Spanne. Bei zu wenig Daten steht dort ehrlich, was noch fehlt.</li>
         </ol>
       </Card>
       <Card title="Datenquelle">

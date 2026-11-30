@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useDataset } from '../data/useDataset';
 import { ERROR_LABEL } from '../learning/quiz';
@@ -7,6 +7,8 @@ import { allAttempts, allItems, allSessions, type Attempt, type Session } from '
 import { dailySeries, districtProgress, errorPatterns, overview, weakestItems, tipUsage } from '../stats/stats';
 import { Card, ErrorBox, Loading, pct, secs } from '../components/ui';
 import { Page } from '../components/Layout';
+import { AreaSelect, useArea } from '../components/AreaSelect';
+import { scopeData } from '../data/scope';
 import { StatusLegend, StatusStack } from './DistrictsPage';
 import { buildKnowledge, competenceProfile } from '../stats/knowledge';
 import { Bar } from '../components/ui';
@@ -89,15 +91,18 @@ function roundedTop(x: number, base: number, w: number, h: number) {
 
 export function ProgressPage() {
   const { ds, error } = useDataset();
-  const [d, setD] = useState<{ items: LearnItem[]; attempts: Attempt[]; sessions: Session[] } | null>(null);
+  const { key: areaKey, area, setKey: setAreaKey, ready } = useArea(ds);
+  const [raw, setRaw] = useState<{ items: LearnItem[]; attempts: Attempt[]; sessions: Session[] } | null>(null);
   useEffect(() => {
-    Promise.all([allItems(), allAttempts(), allSessions()]).then(([items, attempts, sessions]) => setD({ items, attempts, sessions }));
+    Promise.all([allItems(), allAttempts(), allSessions()]).then(([items, attempts, sessions]) => setRaw({ items, attempts, sessions }));
   }, []);
+  // alle Kennzahlen beziehen sich auf das gewählte Trainingsgebiet (Trainingszeit: alle Gebiete)
+  const d = useMemo(() => (ds && raw && ready ? scopeData(ds, area, raw) : null), [ds, raw, area, ready]);
   if (error) return <ErrorBox>{error}</ErrorBox>;
   if (!ds || !d) return <Loading />;
   const ov = overview(ds, d.items, d.attempts, d.sessions);
   const series = dailySeries(d.attempts, d.sessions, 14);
-  const dp = districtProgress(ds, d.items);
+  const dp = districtProgress(ds, d.items).filter((x) => !area || ds.streets.some((st) => st.d[0]?.n === x.name && area.hasStreet(st)));
   const weakStreets = weakestItems(d.items, 'street', 10);
   const weakDistricts = dp.filter((x) => Number.isFinite(x.avgScore)).sort((a, b) => a.avgScore - b.avgScore).slice(0, 3);
   const errs = errorPatterns(d.items);
@@ -112,6 +117,10 @@ export function ProgressPage() {
   const MOD: Record<string, string> = { quiz: 'Straßenquiz', kreuzung: 'Kreuzungen & Netz', route: 'Routen', simulation: 'Simulation', stadtteil: 'Stadtbezirk' };
   return (
     <Page title="Fortschritt">
+      <div className="card form compact-form">
+        <AreaSelect ds={ds} value={areaKey} onChange={setAreaKey} />
+        <p className="muted small">Alle Werte beziehen sich auf {area ? `„${area.name}“` : 'ganz Bielefeld'}; Trainingszeiten zählen über alle Gebiete.</p>
+      </div>
       <Card title="Kompetenzprofil" actions={<Link to="/uebersicht">Ortskenntnis-Karte</Link>}>
         <p className="muted small">Jede Kompetenz wird getrennt bewertet. Ein gutes Straßenquiz allein bedeutet noch keine umfassende Ortskenntnis. Werte erscheinen erst ab ausreichender Datenbasis (mind. 10 Antworten zu mind. 5 Straßen bzw. 5 Wiederholungen nach Pause).</p>
         <div className="competence-grid" data-testid="competence">

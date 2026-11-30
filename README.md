@@ -1,6 +1,6 @@
 # BI-SIM – Bielefeld Orientation Simulator
 
-**Version 0.4.0** – neu: Himmelsrichtung korrekt aus der berechneten Blickrichtung der Fotos (Panoramen und ungeprüfte Kompasswerte ausgeschlossen), Korrektur falsch zugeordneter Straßenfotos mit nachvollziehbarer Neubewertung, gestufte Tipps mit Gewichtung, „Weiß nicht“ differenziert, Straße des Tages, Orientierung auf der Karte als Einzelaufgaben, Startstraße je Startpunkt für „Route im Kopf“, Kartenvergleich bei falsch eingegebenen Straßennamen, Kartenmaximierung, Zurückblättern in Aufgabenserien (optional Auswertung am Ende). Details: [docs/ENTWICKLUNG-v0.4.md](docs/ENTWICKLUNG-v0.4.md). Version 0.3.2: Rückgängig mit kurzer Bedenkzeit statt Doppelbestätigung, Beschriftung sicher bekannter Straßen, Luftbild überall wählbar, Zeichnen mit einem Finger (zwei Finger bewegen die Karte) und Live-Erkennung, Zwischenpunkte ohne Lösungsvorschau, markierte Schnittpunkte, gleichnamige Straßen auffindbar, Ortskenntnis-Karte auf der Startseite, Fotos passend zur Fahrtrichtung. Version 0.3.1: eigene Startpunkte. Version 0.3: Ortskenntnis-Karte (Heatmap) mit Kompetenzen, adaptives Tagestraining mit Begründungen, Fokus-Training, 7 Simulationsstufen (inkl. Streckenverfolgung und Route im Kopf), neue Aufgaben zum Netzverständnis, Routenvergleich, Kompetenzprofil. Details: [docs/ENTWICKLUNG-v0.3.md](docs/ENTWICKLUNG-v0.3.md).
+**Version 0.5.0** – neu: **automatische Datensicherung** (nach jeder Änderung auf dem Gerät und – einmal eingerichtet – in eine selbst gewählte, immer überschriebene Datei; Prüfsumme, Schutz vor Abbruch und vor versehentlichem Überschreiben, Wiederherstellung mit Vergleich und Verlustwarnung), **Antworten verdecken die Karte nicht mehr** (Antwortbereich unter bzw. neben der Karte, maximierte Karte mit einklappbarer Antwortleiste), **Lernprognose** für das Trainingsgebiet, **Trainingsgebiet gilt konsequent** für alle Aufgaben, Antwortoptionen, Statistiken und die Startseite, aufgeräumte Startseite und Trainingsübersicht. Details: [docs/ENTWICKLUNG-v0.5.md](docs/ENTWICKLUNG-v0.5.md). Version 0.4.0: Himmelsrichtung korrekt aus der berechneten Blickrichtung der Fotos (Panoramen und ungeprüfte Kompasswerte ausgeschlossen), Korrektur falsch zugeordneter Straßenfotos mit nachvollziehbarer Neubewertung, gestufte Tipps mit Gewichtung, „Weiß nicht“ differenziert, Straße des Tages, Orientierung auf der Karte als Einzelaufgaben, Startstraße je Startpunkt für „Route im Kopf“, Kartenvergleich bei falsch eingegebenen Straßennamen, Kartenmaximierung, Zurückblättern in Aufgabenserien (optional Auswertung am Ende). Details: [docs/ENTWICKLUNG-v0.4.md](docs/ENTWICKLUNG-v0.4.md). Version 0.3.2: Rückgängig mit kurzer Bedenkzeit statt Doppelbestätigung, Beschriftung sicher bekannter Straßen, Luftbild überall wählbar, Zeichnen mit einem Finger (zwei Finger bewegen die Karte) und Live-Erkennung, Zwischenpunkte ohne Lösungsvorschau, markierte Schnittpunkte, gleichnamige Straßen auffindbar, Ortskenntnis-Karte auf der Startseite, Fotos passend zur Fahrtrichtung. Version 0.3.1: eigene Startpunkte. Version 0.3: Ortskenntnis-Karte (Heatmap) mit Kompetenzen, adaptives Tagestraining mit Begründungen, Fokus-Training, 7 Simulationsstufen (inkl. Streckenverfolgung und Route im Kopf), neue Aufgaben zum Netzverständnis, Routenvergleich, Kompetenzprofil. Details: [docs/ENTWICKLUNG-v0.3.md](docs/ENTWICKLUNG-v0.3.md).
 
 BI-SIM ist ein persönliches Trainingsprogramm, mit dem du Bielefeld so kennenlernst, dass du Straßen, Kreuzungen, Stadtbezirke und Routen zunehmend ohne Navigation einordnen kannst. Es läuft als **Web-App im Browser** und lässt sich auf Android wie eine normale App installieren (Progressive Web App, „PWA“). Es gibt **kein Konto, keinen Server und keine Kosten**.
 
@@ -8,7 +8,7 @@ BI-SIM ist ein persönliches Trainingsprogramm, mit dem du Bielefeld so kennenle
 
 ---
 
-## Was kann BI-SIM? (Stand v0.4)
+## Was kann BI-SIM? (Stand v0.5)
 
 | Bereich | Was du tust | Status |
 |---|---|---|
@@ -18,13 +18,14 @@ BI-SIM ist ein persönliches Trainingsprogramm, mit dem du Bielefeld so kennenle
 | **Routenplanung** | Start und Ziel vorgegeben → Route **mit dem Finger zeichnen**, **Straßenabschnitte antippen** oder **Zwischenpunkte setzen**. Bewertung gegen das echte Straßennetz inkl. Einbahnstraßen, mit mehreren plausiblen Vergleichsrouten | fertig |
 | **Orientierungssimulation** | Unbekannter Startpunkt im **Luftbild** (oder Straßenfoto), **in Fahrtrichtung gedreht**, mit Hinweis zur Fahrtrichtung (z. B. „FR Nordosten · stadteinwärts“): Straße erkennen → nächste Querstraße → Lage in der Stadt tippen → **Ziel wird nur genannt und muss erst gefunden werden** → Route zeichnen (beginnt in Fahrtrichtung, kein Wenden) | fertig |
 | **Startpunkte** | Eigenen Ausgangsort festlegen (Karte antippen oder GPS-Standort) – Routen, „Route im Kopf“, Streckenverfolgung und auf Wunsch die Routen im Tagestraining beginnen dort. Nur lokal gespeichert | fertig |
-| **Trainingsgebiete** | Stadtbezirke frei kombinieren und/oder einen **eigenen Umriss mit dem Finger ziehen** (z. B. dein Alltagsgebiet). Gilt für alle Trainingsarten und das Tagestraining | fertig |
+| **Trainingsgebiete** | Stadtbezirke frei kombinieren und/oder einen **eigenen Umriss mit dem Finger ziehen** (z. B. dein Alltagsgebiet). Gilt verbindlich für alle Trainingsarten, Antwortoptionen, Tipps, Wiederholungen, Statistiken, Straße des Tages und Prognose | fertig |
+| **Lernprognose** | Wann sind alle Straßen des Gebiets gefestigt? Aus dem Netto-Lerntempo der letzten 14 Tage (Spanne 7/28 Tage), ehrlich „noch keine Prognose“ bei zu wenig Daten | fertig |
 | **Kreuzungstraining** | 8 Aufgabentypen, u. a. **Kreuzung im Luftbild benennen** (eine markierte oder alle Straßen eintippen, mit Vorschlägen und Tippfehler-Toleranz), Welche Straßen treffen sich hier? Wo kreuzen sich A und B? Welche Straße kreuzt X? Verlaufsrichtung, Lage zueinander (nördlich/südlich …), parallele Straße, Verbindung zwischen Stadtbezirken | fertig |
 | **Stadtbezirke** | Alle 10 Bezirke mit Straßenliste, Lernstand je Straße, Karte, Favoriten, Training direkt im Bezirk | fertig |
 | **Fortschritt** | Kenntnis je Bereich, Verlauf, Trefferquoten, Reaktionszeiten, Fehlerentwicklung, Fehlermuster, schwächste Straßen/Bezirke | fertig |
 | **Kartenausrichtung** | Norden oben · Fahrt-/Blickrichtung oben · manuell drehen (zwei Finger oder Tasten); Kompass stellt Norden wieder her | fertig |
 | **Offline** | App und Bielefeld-Daten werden auf dem Gerät gespeichert. Mit „Offline-Karte“ funktioniert alles ohne Internet | fertig |
-| **Backup** | Lernstand als Datei sichern und auf einem anderen Gerät einspielen | fertig |
+| **Datensicherung** | Automatisch nach jeder Änderung: auf dem Gerät und in eine selbst gewählte Datei (wird immer überschrieben), Statusanzeige auf der Startseite, Wiederherstellung mit Vergleich, manueller Export/Teilen | fertig |
 
 **Bewusst nicht enthalten:** Adressen/Hausnummern (Start und Ziel sind Kreuzungen oder Straßenpunkte), Google Street View (siehe unten), kleinere Stadtteile (in OSM für Bielefeld nicht flächendeckend erfasst – stattdessen eigene Trainingsgebiete).
 
@@ -114,11 +115,16 @@ Nach einem Daten-Update bleiben Lernstände erhalten, solange Straßenname und u
 * **Bildkorrekturen:** Ein falsch zugeordnetes Foto kann korrigiert werden (Ort, Straße, Blickrichtung, „nicht mehr verwenden“). Betroffene Lernereignisse werden nach festen Regeln neu bewertet (Ursprungsstand bleibt in `detail.corrBase` erhalten, Korrekturen sind rücknehmbar), der Lernstand der betroffenen Objekte wird vollständig aus den Antworten neu berechnet – ohne doppelte Lernereignisse.
 * **Wiederholungssystem:** SM-2-ähnlich (wie Anki). Ausführlich erklärt in der App unter „Fortschritt“. Kurz: Genauigkeit → Note 0–5 (langsam = eine Note schlechter) → bei Fehlern Wiederholung nach 10 Minuten, sonst 1 Tag → 3 Tage → × Leichtigkeitsfaktor. Gespeichert werden Versuche, richtig/falsch, Reaktionszeit, Genauigkeit, Schwierigkeit, Fehlermuster, nächste Wiederholung, Status (Neu/Lernend/Gefestigt/Sicher).
 
-## 5. Datenspeicherung, Backup
+## 5. Datenspeicherung, Datensicherung
 
-* Alles liegt **nur im Browser deines Geräts** (IndexedDB): Lernstand, jede Antwort, Trainingseinheiten, Einstellungen, Favoriten, Simulationshistorie, benutzte Startpunkte.
-* **Backup:** Einstellungen → „Backup herunterladen“ → JSON-Datei. Auf einem anderen Gerät: „Backup einspielen“ (Zusammenführen oder Ersetzen).
-* Ohne Backup sind die Daten weg, wenn Browserdaten gelöscht werden. Die App erinnert nach 14 Tagen an ein Backup. „Dauerhafte Speicherung anfordern“ schützt vor automatischem Löschen durch den Browser.
+* Alles liegt **nur im Browser deines Geräts** (IndexedDB): Lernstand, jede Antwort, Trainingseinheiten, Einstellungen, Favoriten, Simulationshistorie, Startpunkte, Trainingsgebiete, Bildkorrekturen.
+* **Automatische Sicherung** (wenige Sekunden nach jeder Änderung, spätestens nach 60 s, sofort beim Verlassen der App):
+  1. *Gerätesicherung* im privaten Dateisystem der App (Origin Private File System) – aktuelle und vorherige Version. Schützt vor Fehlbedienung, nicht vor dem Löschen der Website-Daten.
+  2. *Sicherungsdatei* außerhalb des Browsers (File System Access API, Chrome/Edge am PC/Tablet): einmal „Sicherungsdatei wählen“, danach wird **dieselbe Datei** überschrieben. Braucht der Browser nach einem Neustart erneut die Freigabe, zeigt die Startseite „Fortsetzen“ (ein Tipp).
+  3. *Manuell*: Herunterladen bzw. Teilen (Android: dort gibt es kein dauerhaftes Überschreiben einer Datei).
+* Schreiben ist atomar (vollständige neue Datei, dann Austausch), jede Sicherung trägt Format-/Schemaversion, Anzahl und SHA-256-Prüfsumme. Schrumpft der Bestand plötzlich stark, wird nicht überschrieben (Freigabe nötig).
+* **Wiederherstellen**: Einstellungen → Datensicherung → „Wiederherstellen …“ (Vergleich, Zusammenführen oder Ersetzen mit Verlustwarnung; vorher automatische Rückfallkopie). Ausführlich: [Bedienungsanleitung](docs/BEDIENUNGSANLEITUNG.md#datensicherung).
+* Beim Start bittet die App den Browser um dauerhafte Speicherung (Schutz vor automatischem Löschen bei Speichermangel).
 
 ## 6. Externe Dienste, Kosten, Datenschutz
 

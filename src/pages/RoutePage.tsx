@@ -13,6 +13,7 @@ import { Page } from '../components/Layout';
 import { AreaSelect, useArea } from '../components/AreaSelect';
 import { StartSelect, useChosenStart } from '../components/StartSelect';
 import { buildAreaFilter } from '../data/areas';
+import { AreaScope } from '../data/scope';
 import { formatDistance, haversine } from '../geo/geo';
 
 export function RoutePage() {
@@ -46,7 +47,8 @@ export function RoutePage() {
       t =
         mode === 'bezirke'
           ? generateRouteTask(ds, { difficulty, from, area: buildAreaFilter(ds, { name: toD, districts: [toD], polygons: [] }, `d:${toD}`), intersectionsOnly: true, range: [300, 20000] })
-          : (generateRouteTask(ds, { difficulty, area, from, intersectionsOnly: mode === 'kopf' }) ?? generateRouteTask(ds, { difficulty, from, intersectionsOnly: mode === 'kopf' }));
+          : // Ziel immer im Trainingsgebiet – kein Ausweichen auf ganz Bielefeld; ggf. größere Entfernung zulassen
+            (generateRouteTask(ds, { difficulty, area, from, intersectionsOnly: mode === 'kopf' }) ?? generateRouteTask(ds, { difficulty, area, from, intersectionsOnly: mode === 'kopf', range: [300, 20000] }));
       if (t) t = { ...t, start: { ...t.start, label: chosen.sp.name } };
     } else t = mode === 'bezirke' ? generateRouteTask(ds, { difficulty, districts: [fromD, toD] }) : generateRouteTask(ds, { difficulty, area, intersectionsOnly: mode === 'kopf' });
     if (!t) setInfo('Für diese Auswahl wurde keine passende Aufgabe gefunden. Wähle eine geringere Entfernung oder einen anderen Bezirk.');
@@ -54,8 +56,9 @@ export function RoutePage() {
     setTask(t);
   };
   const repeatDue = async () => {
-    const due = (await allItems('route')).filter((i) => isDue(i)).sort((a, b) => a.due - b.due)[0];
-    if (!due) return setInfo('Keine Routen zur Wiederholung fällig.');
+    const sc = new AreaScope(ds, area);
+    const due = (await allItems('route')).filter((i) => isDue(i) && sc.learnItem(i)).sort((a, b) => a.due - b.due)[0];
+    if (!due) return setInfo(area ? `Keine Routen in „${area.name}“ zur Wiederholung fällig.` : 'Keine Routen zur Wiederholung fällig.');
     const [a, b] = due.ref.split('-').map(Number);
     if (!ds.nodes[a] || !ds.nodes[b]) return setInfo('Die gespeicherte Route passt nicht mehr zum aktuellen Datensatz.');
     const start = placeForNode(ds, a);

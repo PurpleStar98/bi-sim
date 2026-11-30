@@ -25,6 +25,16 @@ async function noPhotos(page: Page) {
   if (await cb.isChecked()) await cb.uncheck();
 }
 
+/** Sicherung über den Wiederherstellungsdialog einspielen (Zusammenführen) */
+async function restoreFile(page: Page, file: string) {
+  await page.goto('/#/einstellungen');
+  await page.getByTestId('backup-restore').click();
+  await page.getByTestId('src-file').waitFor();
+  await page.getByTestId('import-file').setInputFiles(file);
+  await expect(page.getByTestId('restore-compare')).toBeVisible();
+  await Promise.all([page.waitForEvent('load'), page.getByTestId('restore-apply').click()]);
+}
+
 async function waitMap(page: Page) {
   await expect(page.locator('.maplibregl-canvas').first()).toBeVisible();
   await page.waitForTimeout(800);
@@ -33,7 +43,10 @@ async function waitMap(page: Page) {
 test('Start und Navigation', async ({ page, isMobile }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Übersicht' })).toBeVisible();
-  await expect(page.getByText('Straßen trainiert')).toBeVisible();
+  await expect(page.getByTestId('stats')).toContainText('Straßen geübt');
+  await expect(page.getByTestId('forecast')).toBeVisible();
+  // ohne Lernstand: statt Sicherungsstatus der Hinweis auf Wiederherstellung
+  await expect(page.getByRole('link', { name: 'Lernstand aus einer Sicherung wiederherstellen' })).toBeVisible();
   const targets: [string, string][] = [
     ['Training', 'Training'],
     ['Karte', 'Ortskenntnis'],
@@ -303,9 +316,7 @@ test('Netzverständnis: Mehrfachauswahl wird bewertet', async ({ page }) => {
 });
 
 test('Ortskenntnis-Karte: Heatmap mit Demo-Lernstand, Filter, Detail, Fokus-Training', async ({ page }) => {
-  await page.goto('/#/einstellungen');
-  await page.getByTestId('import-file').setInputFiles('tests/fixtures/demo-backup.json');
-  await page.waitForTimeout(2000);
+  await restoreFile(page, 'tests/fixtures/demo-backup.json');
   await page.goto('/#/uebersicht');
   const stats = page.getByTestId('heat-stats');
   await expect(stats).toContainText('Straßen im Gebiet');
@@ -520,6 +531,9 @@ test('Tipps: gestuft, mit Abzug, auf der Karte eingegrenzt', async ({ page }) =>
   await page.getByTestId('tip-btn').click();
   await expect(page.getByTestId('tip-list')).toContainText('Stadtbezirk');
   await page.getByTestId('tip-btn').click();
+  // der neueste Tipp ausgeschrieben, frühere einklappbar
+  await expect(page.getByTestId('tip-list').locator('li.tip')).toHaveCount(1);
+  await page.getByTestId('tip-more').click();
   await expect(page.getByTestId('tip-list').locator('li.tip')).toHaveCount(2);
   const b = await mapBox(page);
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
@@ -625,4 +639,122 @@ test('Straßenfotos prüfen: Seite erreichbar', async ({ page }) => {
   await page.goto('/#/bilder');
   await expect(page.getByRole('heading', { name: 'Straßenfotos prüfen' })).toBeVisible();
   await expect(page.getByText('Noch keine Korrekturen.')).toBeVisible();
+});
+
+// ---------------------------------------------------------------- v0.5
+
+async function answerQuiz(page: Page) {
+  await page.goto('/#/quiz');
+  await page.getByTestId('quiz-start').click();
+  await waitMap(page);
+  const b = await mapBox(page);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.getByTestId('undo-now').click();
+  await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+}
+
+test('Automatische Sicherung: Gerät und verknüpfte Datei werden nach Antworten aktualisiert', async ({ page }) => {
+  // Dateiauswahl nachbilden: liefert eine echte Datei im privaten Dateisystem
+  await page.addInitScript(() => {
+    (window as unknown as { showSaveFilePicker: () => Promise<FileSystemFileHandle> }).showSaveFilePicker = async () => (await navigator.storage.getDirectory()).getFileHandle('externe-sicherung.json', { create: true });
+  });
+  await page.goto('/#/einstellungen');
+  await page.getByTestId('backup-choose').click();
+  await expect(page.getByTestId('backup-external')).toContainText('externe-sicherung.json');
+  await answerQuiz(page);
+  await page.goto('/#/einstellungen');
+  // Sicherung läuft wenige Sekunden nach der letzten Änderung
+  await expect(page.getByTestId('backup-internal')).toContainText('· 1 Antwort', { timeout: 20000 });
+  await expect(page.getByTestId('backup-external')).toContainText('gesichert', { timeout: 20000 });
+  const ext = await page.evaluate(async () => JSON.parse(await (await (await (await navigator.storage.getDirectory()).getFileHandle('externe-sicherung.json')).getFile()).text()));
+  expect(ext.format).toBe('bi-sim-backup');
+  expect(ext.counts.attempts).toBe(1);
+  expect(ext.checksum).toMatch(/^[0-9a-f]{64}$/);
+  // Startseite zeigt den Status
+  await page.goto('/');
+  await expect(page.getByTestId('backup-status')).toContainText('externe-sicherung.json');
+});
+
+test('Vorhandene Sicherungsdatei wird beim Verknüpfen nicht überschrieben, sondern übernommen', async ({ page }) => {
+  const demo = fs.readFileSync('tests/fixtures/demo-backup.json', 'utf8');
+  await page.addInitScript((content: string) => {
+    (window as unknown as { showSaveFilePicker: () => Promise<FileSystemFileHandle> }).showSaveFilePicker = async () => {
+      const h = await (await navigator.storage.getDirectory()).getFileHandle('alte-sicherung.json', { create: true });
+      if (!(await (await h.getFile()).text())) {
+        const w = await h.createWritable();
+        await w.write(content);
+        await w.close();
+      }
+      return h;
+    };
+  }, demo);
+  await page.goto('/#/einstellungen');
+  await page.getByTestId('backup-choose').click();
+  await expect(page.getByTestId('backup-hold')).toContainText('alte-sicherung.json');
+  const size = () => page.evaluate(async () => (await (await (await navigator.storage.getDirectory()).getFileHandle('alte-sicherung.json')).getFile()).size);
+  expect(await size()).toBe(Buffer.byteLength(demo));
+  await page.getByTestId('backup-hold-restore').click();
+  await page.getByTestId('src-external').click();
+  await expect(page.getByTestId('restore-compare')).toBeVisible();
+  await Promise.all([page.waitForEvent('load'), page.getByTestId('restore-apply').click()]);
+  await page.goto('/#/einstellungen');
+  await expect(page.getByTestId('backup-hold')).toHaveCount(0);
+  await expect(page.getByTestId('backup-external')).toContainText('gesichert', { timeout: 20000 });
+});
+
+test('Wiederherstellung: Rückfallkopie nach „Alles löschen“, Warnung vor Verlust, Zusammenführen', async ({ page }) => {
+  page.on('dialog', (d) => d.accept());
+  await answerQuiz(page);
+  await page.goto('/#/einstellungen');
+  await expect(page.getByTestId('backup-internal')).toContainText('· 1 Antwort', { timeout: 20000 });
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: 'Alles löschen' }).click()]);
+  await answerQuiz(page); // neuer Stand: 1 Antwort, die nicht in der Rückfallkopie ist
+  await page.goto('/#/einstellungen');
+  await page.getByTestId('backup-restore').click();
+  await page.getByTestId('src-before').click();
+  await expect(page.getByTestId('restore-compare')).toBeVisible();
+  await page.getByTestId('mode-replace').check();
+  await expect(page.getByTestId('restore-loss')).toContainText('1 Antwort des aktuellen Stands ist nicht');
+  await expect(page.getByTestId('restore-apply')).toBeDisabled();
+  await page.getByLabel(/Zusammenführen/).check();
+  await Promise.all([page.waitForEvent('load'), page.getByTestId('restore-apply').click()]);
+  await page.goto('/#/einstellungen');
+  await expect(page.getByTestId('backup-internal')).toContainText('2 Antworten', { timeout: 20000 });
+});
+
+test('Layout: Antworten liegen neben bzw. unter der Karte, nie darüber; maximiert per Antwortleiste', async ({ page, isMobile }) => {
+  await page.goto('/#/kreuzung');
+  await onlyTypes(page, ['Welche Straße kreuzt?']);
+  await page.getByTestId('net-start').click();
+  await waitMap(page);
+  const map = (await page.getByTestId('map').first().boundingBox())!;
+  const choices = (await page.locator('.choices').first().boundingBox())!;
+  if (isMobile) expect(choices.y).toBeGreaterThanOrEqual(map.y + map.height - 1);
+  else expect(choices.x).toBeGreaterThanOrEqual(map.x + map.width - 1);
+  expect(map.height).toBeGreaterThan(200);
+  // maximiert: Antworten bleiben erreichbar und lassen sich ausblenden
+  await page.getByTestId('map-maximize').click();
+  await expect(page.locator('.choices').first()).toBeVisible();
+  await page.getByTestId('max-dock').click();
+  await expect(page.locator('.choices').first()).toBeHidden();
+  await page.getByTestId('max-dock').click();
+  await page.locator('.choices .choice').first().click();
+  await page.getByTestId('undo-now').click();
+  await expect(page.getByTestId('net-feedback')).toBeVisible();
+  await page.getByTestId('map-restore').click();
+  const fb = (await page.getByTestId('net-feedback').boundingBox())!;
+  const map2 = (await page.getByTestId('map').first().boundingBox())!;
+  if (isMobile) expect(fb.y).toBeGreaterThanOrEqual(map2.y + map2.height - 1);
+  else expect(fb.x).toBeGreaterThanOrEqual(map2.x + map2.width - 1);
+});
+
+test('Startseite: Lernprognose ehrlich ohne Daten; Trainingsgebiet gilt überall', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('forecast')).toContainText('Noch keine Prognose');
+  await page.getByTestId('area-select').first().selectOption('d:Gadderbaum');
+  await expect(page.getByTestId('forecast')).toContainText('Gadderbaum');
+  await page.goto('/#/trainieren');
+  await expect(page.getByTestId('hub-area')).toContainText('Gadderbaum');
+  await page.goto('/#/quiz');
+  await expect(page.getByTestId('area-select')).toHaveValue('d:Gadderbaum');
 });

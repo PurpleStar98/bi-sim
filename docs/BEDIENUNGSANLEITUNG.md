@@ -5,9 +5,37 @@
 1. App öffnen → **„Training starten“** auf der Startseite.
 2. Zuerst siehst du das **Ziel** und die geplanten Schritte – jeweils mit „Warum“ (z. B. „Schwerpunkt Brackwede: häufigster Fehler Nachbarstraße → passende Übungsform“). „Los geht’s“ startet.
 3. Oben steht „Schritt x/y“ und darunter die Begründung; mit „Überspringen“ geht es zum nächsten Schritt.
-3. Am Ende siehst du die Ergebnisse. Fällige Wiederholungen werden automatisch eingeplant.
+4. Am Ende siehst du die Ergebnisse. Fällige Wiederholungen werden automatisch eingeplant.
 
-Wöchentlich: **Einstellungen → Backup herunterladen**, Datei z. B. in deinen Cloud-Speicher legen.
+Die Startseite zeigt außerdem den **Sicherungsstatus** (siehe „Datensicherung“) und die **Lernprognose** für dein Trainingsgebiet.
+
+## Antworten und Karte
+
+* Antwortmöglichkeiten, Eingaben und Rückmeldungen stehen **unter der Karte** (Smartphone hochkant) bzw. **rechts daneben** (Querformat, Tablet, PC) – sie verdecken die Karte nie. Lange Listen scrollen in ihrem eigenen Bereich, die Karte behält ihre Größe.
+* **Karte maximieren** (Symbol mit vier Ecken unter dem Zoom): Die Karte füllt den Bildschirm, die Antworten bleiben als Leiste unten (PC: rechts) erreichbar. Mit **„Antworten ▾“** blendest du sie aus, um die ganze Karte zu sehen, mit „Antworten ▴“ wieder ein. Zurück-Taste, Esc oder das Verkleinern-Symbol beenden die Maximierung; Aufgabe und Eingaben bleiben erhalten.
+* Bei mehreren Tipps ist nur der neueste ausgeschrieben; „+N frühere Tipps“ blendet die übrigen ein.
+
+## Datensicherung
+
+Dein Lernstand liegt im Browser. Damit er nicht verloren geht, sichert BI-SIM ihn **automatisch** – wenige Sekunden nach jeder Änderung (spätestens nach einer Minute, und sofort, wenn du die App verlässt):
+
+1. **Auf dem Gerät** (immer aktiv, ohne Einrichtung): eine Sicherungsdatei im geschützten Speicher der App plus die vorherige Version. Hilft bei Fehlbedienung und „Alles löschen“ – aber **nicht**, wenn die Website-Daten des Browsers gelöscht werden oder das Gerät verloren geht.
+2. **In eine Datei deiner Wahl** (einmal einrichten, empfohlen): Einstellungen → Datensicherung → **„Sicherungsdatei wählen“** → Ort wählen, am besten in einem synchronisierten Ordner (z. B. OneDrive). Ab dann wird **immer dieselbe Datei** überschrieben – keine Dateiflut. Funktioniert in Chrome/Edge am PC/Tablet. Nach einem Neustart des Browsers fragt der Browser ggf. einmal nach – dann auf der Startseite **„Fortsetzen“** tippen (bzw. „bei jedem Besuch erlauben“ wählen).
+3. **Manuell**: „Herunterladen“ oder „Sichern & teilen …“ (Smartphone: z. B. an Google Drive oder per Mail an dich). Auf Android-Smartphones ist das der Weg nach außen, weil Chrome dort keine Datei dauerhaft überschreiben darf. Die Startseite erinnert dich, wenn die letzte Sicherung außerhalb des Browsers älter als 3 Tage ist.
+
+Statusanzeige (Startseite, Einstellungen): **gesichert** (mit Zeitpunkt und Anzahl Antworten) · **läuft gleich** · **wartet auf Freigabe** · **fehlgeschlagen** (mit Grund) · **angehalten** (siehe unten).
+
+Schutzmechanismen:
+* Jede Datei wird vollständig neu geschrieben und erst am Ende ersetzt – ein Abbruch (Akku leer, App geschlossen) lässt die vorherige Sicherung unverändert.
+* Jede Sicherung enthält eine **Prüfsumme**; beschädigte Dateien werden beim Wiederherstellen erkannt und abgelehnt.
+* Wählst du als Sicherungsdatei eine **vorhandene Sicherung** (z. B. auf einem neuen Gerät), die Antworten enthält, die hier fehlen, wird sie **nicht** überschrieben. Die App bietet an, sie zu übernehmen (Zusammenführen); erst danach wird die Datei weitergeführt.
+* Ist der aktuelle Stand plötzlich **viel kleiner** als die letzte Sicherung (z. B. Daten versehentlich weg), hält die automatische Sicherung an, statt die gute Sicherung zu überschreiben. Du entscheidest dann: wiederherstellen oder den kleineren Stand bewusst sichern.
+
+### Wiederherstellen
+
+Einstellungen → Datensicherung → **„Wiederherstellen …“** → Quelle wählen (verknüpfte Datei, Gerätesicherung, vorherige Version, „Stand vor der letzten Wiederherstellung/Löschung“ oder beliebige Datei). Du siehst den Vergleich (Antworten, Lernobjekte, letzte Antwort) und wählst:
+* **Zusammenführen** (empfohlen): nichts geht verloren, doppelte Antworten werden erkannt.
+* **Ersetzen**: Wenn dabei Antworten verloren gingen, zeigt die App die Anzahl und verlangt eine Bestätigung. Vorher wird automatisch eine Rückfallkopie angelegt.
 
 ## Ortskenntnis-Karte (unten „Karte“)
 
@@ -21,7 +49,9 @@ Wöchentlich: **Einstellungen → Backup herunterladen**, Datei z. B. in deinen 
 
 * **Mehr → Trainingsgebiete → Neues Gebiet**: Namen eingeben, ganze Stadtbezirke antippen und/oder **„Umriss zeichnen“** drücken und mit einem Finger einmal um das Gebiet fahren. Blau markiert = Straßen, die dazugehören. Speichern.
 * Weitere Werkzeuge: **„Straßen antippen“** (oder per Name hinzufügen) und **„Route“** (Start und Ziel antippen → alle Straßen der Strecke kommen dazu).
-* Das Gebiet ist danach überall voreingestellt (Startseite, Quiz, Kreuzungen, Route, Simulation) und lässt sich dort im Feld „Trainingsgebiet“ wechseln.
+* Das Gebiet ist danach überall voreingestellt (Startseite, Quiz, Kreuzungen, Route, Simulation, Fortschritt) und lässt sich dort im Feld „Trainingsgebiet“ wechseln.
+* Das gewählte Gebiet gilt **verbindlich**: gefragte Straßen, Kreuzungen, Start- und Zielpunkte, falsche Antwortoptionen, Tipps, fällige Wiederholungen, Statistiken, Straße des Tages und die Prognose kommen nur aus diesem Gebiet. Eine Straße gehört dazu, wenn mind. ein Viertel ihrer Länge im Gebiet liegt (oder sie ausdrücklich hinzugefügt wurde). Einzige Ausnahme: Aufgaben „Verbindung zwischen Stadtbezirken“ nennen Nachbarbezirke auch außerhalb – das ist ihr Inhalt.
+* Reicht das Gebiet für eine Aufgabe nicht aus (z. B. zu wenige Straßen für eine lange Route), wird die Aufgabe kürzer oder übersprungen – es wird nie stillschweigend auf die ganze Stadt ausgewichen.
 
 ## Straße des Tages (Startseite)
 
@@ -148,6 +178,13 @@ Oben links auf jeder Trainingskarte:
 
 Einstellungen → Basiskarte **„Offline-Karte“**. Dann zeigt die Karte nur das Straßennetz und die Bezirksgrenzen, funktioniert aber überall. Bei „Automatisch“ wechselt die App selbst, wenn keine Verbindung besteht.
 
+## Lernprognose (Startseite)
+
+* Zeigt, wann voraussichtlich **alle Straßen deines Trainingsgebiets gelernt** sind – „gelernt“ heißt dasselbe wie **grün** auf der Ortskenntnis-Karte (Straßenerkennung gefestigt, in der Regel ab 4 richtigen Antworten an mind. 2 Tagen).
+* Grundlage ist dein **Netto-Tempo**: wie viele Straßen in den letzten 14 Tagen dazugekommen sind (abzüglich wieder verlernter), geteilt durch 14 Kalendertage – Pausen zählen also mit. Die **Spanne** ergibt sich aus 7, 14 und 28 Tagen.
+* Ohne ausreichende Daten (weniger als 7 Tage, weniger als 3 Trainingstage in den letzten 14 Tagen oder kaum Zuwachs) zeigt die Karte „Noch keine Prognose“ mit dem Grund. „Wie wird das berechnet?“ blendet die Details ein.
+* Die Prognose aktualisiert sich nach neuen Antworten und beim Wechsel des Trainingsgebiets.
+
 ## Gerät wechseln
 
-Altes Gerät: Einstellungen → **Backup herunterladen**. Neues Gerät: App öffnen → Einstellungen → **Backup einspielen** → Datei wählen.
+Altes Gerät: Einstellungen → Datensicherung → **Herunterladen** (oder die verknüpfte Sicherungsdatei nehmen). Neues Gerät: App öffnen → auf der Startseite „Lernstand aus einer Sicherung wiederherstellen“ → **Datei auswählen** → Zusammenführen.

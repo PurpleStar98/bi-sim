@@ -31,6 +31,26 @@ export interface Session {
   activeMs: number;
 }
 
+// ------------------------------------------------------------ Änderungsmeldung (für die automatische Sicherung)
+/** Gerätebezogene Schlüssel: nicht Teil des Lernstands, nicht im Backup, lösen keine Sicherung aus */
+export const DEVICE_KV_KEYS = new Set(['backupHandle', 'backupState', 'lastBackup', 'backupDismissed']);
+type WriteListener = (what: string) => void;
+const writeListeners = new Set<WriteListener>();
+/** Benachrichtigung bei jeder Änderung des Lernstands (Antworten, Lernobjekte, Einstellungen …) */
+export function onDataWrite(cb: WriteListener) {
+  writeListeners.add(cb);
+  return () => writeListeners.delete(cb);
+}
+function notifyWrite(what: string) {
+  for (const cb of writeListeners) {
+    try {
+      cb(what);
+    } catch {
+      /* Beobachter dürfen das Speichern nie stören */
+    }
+  }
+}
+
 const DB_NAME = 'bi-sim';
 const DB_VERSION = 1;
 let dbp: Promise<IDBPDatabase> | null = null;
@@ -62,6 +82,7 @@ export async function getItem(id: string): Promise<LearnItem | undefined> {
 }
 export async function putItem(it: LearnItem) {
   await (await db()).put('items', it);
+  notifyWrite('items');
 }
 export async function allItems(kind?: ItemKind): Promise<LearnItem[]> {
   const d = await db();
@@ -69,14 +90,17 @@ export async function allItems(kind?: ItemKind): Promise<LearnItem[]> {
 }
 export async function deleteItem(id: string) {
   await (await db()).delete('items', id);
+  notifyWrite('items');
 }
 export async function addAttempt(a: Attempt) {
   await (await db()).add('attempts', a);
+  notifyWrite('attempts');
 }
 /** Ein gespeichertes Lernereignis aktualisieren (z. B. nach einer Bildkorrektur) */
 export async function putAttempt(a: Attempt) {
   if (a.id === undefined) throw new Error('Lernereignis ohne ID');
   await (await db()).put('attempts', a);
+  notifyWrite('attempts');
 }
 /**
  * Ungültig gewordene Lernereignisse (detail.void, z. B. nach einer Korrektur ohne verbleibende Teilbewertung)
@@ -96,6 +120,7 @@ export async function allAttemptsRaw(): Promise<Attempt[]> {
 }
 export async function addSession(s: Session) {
   await (await db()).add('sessions', s);
+  notifyWrite('sessions');
 }
 export async function allSessions(): Promise<Session[]> {
   return (await db()).getAll('sessions');
@@ -106,35 +131,82 @@ export async function kvGet<T>(key: string, fallback: T): Promise<T> {
 }
 export async function kvSet<T>(key: string, value: T) {
   await (await db()).put('kv', value, key);
+  if (!DEVICE_KV_KEYS.has(key)) notifyWrite(`kv:${key}`);
 }
 
 // ------------------------------------------------------------ Backup
 export const BACKUP_FORMAT = 'bi-sim-backup';
+/**
+ * Dateiformat-Version. 1: ursprüngliches Format (ohne Prüfsumme). 2: mit Prüfsumme, Zählwerten und Datenschema.
+ * Bei künftigen Änderungen der Datenstruktur: SCHEMA erhöhen und migrateBackup() um einen Schritt ergänzen.
+ */
+export const BACKUP_VERSION = 2;
+export const DATA_SCHEMA = 1;
 
+export interface BackupCounts {
+  items: number;
+  attempts: number;
+  sessions: number;
+  kv: number;
+}
 export interface Backup {
   format: typeof BACKUP_FORMAT;
   version: number;
+  schema?: number;
+  app?: string;
   exportedAt: string;
+  counts?: BackupCounts;
+  /** SHA-256 über die Nutzdaten (items, attempts, sessions, kv) – erkennt beschädigte Dateien */
+  checksum?: string;
   items: LearnItem[];
   attempts: Attempt[];
   sessions: Session[];
   kv: Record<string, unknown>;
 }
 
+const payloadString = (b: Pick<Backup, 'items' | 'attempts' | 'sessions' | 'kv'>) => JSON.stringify({ items: b.items, attempts: b.attempts, sessions: b.sessions, kv: b.kv });
+
+export async function sha256(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+/** Vollständiger Lernstand (ohne gerätebezogene Angaben) mit Prüfsumme */
 export async function exportAll(): Promise<Backup> {
   const d = await db();
   const kvKeys = (await d.getAllKeys('kv')) as string[];
   const kv: Record<string, unknown> = {};
-  for (const k of kvKeys) kv[k] = await d.get('kv', k);
+  for (const k of kvKeys) if (!DEVICE_KV_KEYS.has(k)) kv[k] = await d.get('kv', k);
+  const tx = d.transaction(['items', 'attempts', 'sessions'], 'readonly');
+  const [items, attempts, sessions] = await Promise.all([tx.objectStore('items').getAll(), tx.objectStore('attempts').getAll(), tx.objectStore('sessions').getAll()]);
+  await tx.done;
+  const body = { items, attempts, sessions, kv };
   return {
     format: BACKUP_FORMAT,
-    version: 1,
+    version: BACKUP_VERSION,
+    schema: DATA_SCHEMA,
+    app: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : undefined,
     exportedAt: new Date().toISOString(),
-    items: await d.getAll('items'),
-    attempts: await d.getAll('attempts'),
-    sessions: await d.getAll('sessions'),
-    kv,
+    counts: { items: items.length, attempts: attempts.length, sessions: sessions.length, kv: Object.keys(kv).length },
+    checksum: await sha256(payloadString(body)),
+    ...body,
   };
+}
+
+/** Prüfsumme kontrollieren (ältere Dateien ohne Prüfsumme gelten als ungeprüft, nicht als fehlerhaft) */
+export async function verifyBackup(b: Backup): Promise<'ok' | 'ungeprueft' | 'beschaedigt'> {
+  if (!b.checksum) return 'ungeprueft';
+  return (await sha256(payloadString(b))) === b.checksum ? 'ok' : 'beschaedigt';
+}
+
+/** Ältere Formate auf das aktuelle Format bringen (Datenmigration) */
+export function migrateBackup(b: Backup): Backup {
+  let x = { ...b };
+  if (!x.version || x.version < 1) throw new Error('Unbekannte Backup-Version.');
+  if (x.version > BACKUP_VERSION) throw new Error(`Die Sicherung stammt aus einer neueren BI-SIM-Version (Format ${x.version}). Bitte die App aktualisieren.`);
+  if (x.version === 1) x = { ...x, schema: 1, counts: { items: x.items.length, attempts: x.attempts.length, sessions: x.sessions.length, kv: Object.keys(x.kv).length } };
+  // Schema-Migrationen der Nutzdaten würden hier schrittweise folgen (schema 1 → 2 …)
+  return x;
 }
 
 export function validateBackup(x: unknown): asserts x is Backup {
@@ -150,16 +222,24 @@ export function validateBackup(x: unknown): asserts x is Backup {
  * mode "replace": alles ersetzen. mode "merge": pro Lernobjekt gewinnt der zuletzt bearbeitete Stand,
  * Antworten/Einheiten werden ergänzt (Duplikate über Zeitstempel vermieden).
  */
-export async function importAll(data: unknown, mode: 'replace' | 'merge' = 'replace') {
-  validateBackup(data);
+export async function importAll(input: unknown, mode: 'replace' | 'merge' = 'replace') {
+  validateBackup(input);
+  const data = migrateBackup(input);
   const d = await db();
   const tx = d.transaction(['items', 'attempts', 'sessions', 'kv'], 'readwrite');
   if (mode === 'replace') {
+    // gerätebezogene Angaben (z. B. verknüpfte Sicherungsdatei) bleiben erhalten
+    const keep: [string, unknown][] = [];
+    for (const k of DEVICE_KV_KEYS) {
+      const v = await tx.objectStore('kv').get(k);
+      if (v !== undefined) keep.push([k, v]);
+    }
     await Promise.all([tx.objectStore('items').clear(), tx.objectStore('attempts').clear(), tx.objectStore('sessions').clear(), tx.objectStore('kv').clear()]);
     for (const it of data.items) await tx.objectStore('items').put(it);
     for (const a of data.attempts) await tx.objectStore('attempts').put(a);
     for (const s of data.sessions) await tx.objectStore('sessions').put(s);
-    for (const [k, v] of Object.entries(data.kv)) await tx.objectStore('kv').put(v, k);
+    for (const [k, v] of Object.entries(data.kv)) if (!DEVICE_KV_KEYS.has(k)) await tx.objectStore('kv').put(v, k);
+    for (const [k, v] of keep) await tx.objectStore('kv').put(v, k);
   } else {
     for (const it of data.items) {
       const cur = (await tx.objectStore('items').get(it.id)) as LearnItem | undefined;
@@ -171,6 +251,7 @@ export async function importAll(data: unknown, mode: 'replace' | 'merge' = 'repl
     const existingS = new Set(((await tx.objectStore('sessions').getAll()) as Session[]).map((s) => `${s.start}|${s.module}`));
     for (const s of data.sessions) if (!existingS.has(`${s.start}|${s.module}`)) await tx.objectStore('sessions').add(withoutId(s));
     for (const [k, v] of Object.entries(data.kv)) {
+      if (DEVICE_KV_KEYS.has(k)) continue;
       const cur = await tx.objectStore('kv').get(k);
       if (k === 'imageCorrections' && Array.isArray(cur) && Array.isArray(v)) {
         // Korrekturen beider Geräte zusammenführen (je Bild gewinnt die neuere)
@@ -181,6 +262,7 @@ export async function importAll(data: unknown, mode: 'replace' | 'merge' = 'repl
     }
   }
   await tx.done;
+  notifyWrite('import');
 }
 
 /** Eindeutiger Schlüssel eines Lernereignisses (unabhängig von späteren Korrekturen der Zuordnung) */
@@ -200,6 +282,7 @@ export async function clearAll() {
   const tx = d.transaction(['items', 'attempts', 'sessions', 'kv'], 'readwrite');
   await Promise.all(['items', 'attempts', 'sessions', 'kv'].map((s) => tx.objectStore(s).clear()));
   await tx.done;
+  notifyWrite('clear');
 }
 
 /** Browser um dauerhafte Speicherung bitten (verhindert automatisches Löschen bei Speichermangel). */

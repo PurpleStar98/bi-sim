@@ -39,18 +39,26 @@ export function TipButton({ ctl, disabled }: { ctl: TipsCtl; disabled?: boolean 
   );
 }
 
-/** Liste der aufgedeckten Tipps */
+/** Aufgedeckte Tipps: der neueste ausgeschrieben, frühere auf Wunsch (spart Platz über der Karte) */
 export function TipList({ ctl }: { ctl: TipsCtl }) {
+  const [all, setAll] = useState(false);
   if (!ctl.used.length) return null;
+  const shown = all ? ctl.used : ctl.used.slice(-1);
+  const hidden = ctl.used.length - shown.length;
   return (
     <ul className="tip-list" data-testid="tip-list" aria-live="polite">
-      {ctl.used.map((t) => (
+      {shown.map((t) => (
         <li key={t.id} className={`tip tip-${t.kind}`}>
           <span className="tip-kind">{t.title}:</span> <span className={t.kind === 'name' ? 'tip-mask' : ''}>{t.text}</span>
         </li>
       ))}
       <li className="tip-sum muted small">
-        mit Tipp gelöst zählt höchstens {Math.round((1 - ctl.cost) * 100)} % · für „gefestigt“ zählen nur Lösungen ohne Tipp
+        {hidden > 0 && (
+          <button type="button" className="tip-more" onClick={() => setAll(true)} data-testid="tip-more">
+            +{hidden} frühere{hidden === 1 ? 'r' : ''} Tipp{hidden === 1 ? '' : 's'} ·{' '}
+          </button>
+        )}
+        zählt höchstens {Math.round((1 - ctl.cost) * 100)} % · nicht als „selbstständig“
       </li>
     </ul>
   );

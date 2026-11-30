@@ -20,7 +20,7 @@ export function RouteCompareRunner({ ds, area, onDone, from }: { ds: Dataset; ar
   const t0 = useRef(performance.now());
   const data = useMemo(() => {
     for (let k = 0; k < 15; k++) {
-      const t0: RouteTask | null = generateRouteTask(ds, { difficulty: 2, area: k < 8 ? area : null, intersectionsOnly: true, from: from ? { node: from.node } : undefined });
+      const t0: RouteTask | null = generateRouteTask(ds, { difficulty: 2, area, intersectionsOnly: true, from: from ? { node: from.node } : undefined });
       if (!t0) continue;
       const task = from ? { ...t0, start: { ...t0.start, label: from.label } } : t0;
       const refs = plausibleRoutes(ds, task.start.node, task.target.node, 3);

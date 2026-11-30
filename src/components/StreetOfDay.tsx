@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Dataset, Street } from '../data/dataset';
+import type { AreaFilter } from '../data/areas';
 import { loadStreetInfo, streetFacts, streetOfToday, type StreetFacts, type StreetInfoFile } from '../learning/streetOfDay';
 import { MapView, type MapHandle } from '../map/MapView';
 
@@ -8,7 +9,7 @@ import { MapView, type MapHandle } from '../map/MapView';
  * Straße des Tages: Name, Einordnung und belegte Fakten. Lerneffekt: erst selbst überlegen, wo sie liegt,
  * dann auf der Karte zeigen – oder direkt als Fokus-Training üben.
  */
-export function StreetOfDay({ ds }: { ds: Dataset }) {
+export function StreetOfDay({ ds, area }: { ds: Dataset; area: AreaFilter | null }) {
   const [data, setData] = useState<{ s: Street; f: StreetFacts; info: StreetInfoFile | null } | null>(null);
   const [show, setShow] = useState(false);
   const [handle, setHandle] = useState<MapHandle | null>(null);
@@ -16,13 +17,13 @@ export function StreetOfDay({ ds }: { ds: Dataset }) {
     let alive = true;
     (async () => {
       const info = await loadStreetInfo();
-      const s = await streetOfToday(ds, info);
-      if (alive && s) setData({ s, f: streetFacts(ds, s, info), info });
+      const s = await streetOfToday(ds, info, area);
+      if (alive) setData(s ? { s, f: streetFacts(ds, s, info), info } : null);
     })();
     return () => {
       alive = false;
     };
-  }, [ds]);
+  }, [ds, area]);
   useEffect(() => {
     if (!handle || !data) return;
     const lines = ds.streetLines(data.s);

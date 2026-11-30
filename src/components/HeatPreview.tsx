@@ -31,7 +31,7 @@ export function HeatPreview({ ds, area }: { ds: Dataset; area: AreaFilter | null
         <Link to="/uebersicht">Karte öffnen</Link>
       </div>
       <div className="heat-preview-map" onClick={() => nav('/uebersicht')} role="link" aria-label="Ortskenntnis-Karte öffnen">
-        <MapView ds={ds} onReady={setHandle} className="inline-map preview" showDistricts />
+        <MapView ds={ds} onReady={setHandle} className="inline-map preview" showDistricts maximizable={false} />
       </div>
       <div className="stack" aria-label="Verteilung der Kenntnisstufen">
         {(['gruen', 'gelb', 'orange', 'rot'] as Level[]).map((l) => (counts[l] ? <div key={l} className="stack-seg" style={{ width: `${(counts[l] / Math.max(1, total)) * 100}%`, background: LEVEL_COLOR[l] }} /> : null))}

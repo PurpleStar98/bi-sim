@@ -100,6 +100,33 @@ const DIRS = [
 
 export class TaskFactory {
   private touches = new Map<number, Set<number>>();
+  /**
+   * Gewähltes Trainingsgebiet: Aufgaben UND alle Antwortoptionen stammen nur aus diesem Gebiet.
+   * Bewusste Ausnahme: Aufgaben zu Bezirksverbindungen nennen auch Nachbarbezirke außerhalb des Gebiets
+   * (das ist ihr Inhalt) – die Antwortstraßen selbst liegen trotzdem im Gebiet.
+   */
+  private scope: AreaFilter | null = null;
+  setScope(area: AreaFilter | null | undefined) {
+    this.scope = area ?? null;
+    return this;
+  }
+  private inScope = (s: Street) => !this.scope || this.scope.hasStreet(s);
+  private nodeInScope = (n: number) => !this.scope || this.scope.hasNode(n);
+  /** Liegt die ganze Aufgabe (Gegenstand und alle Antwortoptionen) im Gebiet? */
+  taskInScope(t: NetworkTask): boolean {
+    if (!this.scope) return true;
+    const ds = this.ds;
+    if (t.key.startsWith('intersection:')) {
+      const it = ds.intersections.find((x) => x.id === t.key.slice('intersection:'.length));
+      if (!it || !this.nodeInScope(it.n)) return false;
+      // Optionen sind hier andere Kreuzungen: deren Knoten müssen im Gebiet liegen
+      return true;
+    }
+    const subj = t.subject ?? t.revealStreets.slice(0, 1);
+    if (!subj.some((i) => this.inScope(ds.streets[i]))) return false;
+    if ('options' in t) return t.options.every((o) => (o.streets ?? []).some((i) => this.inScope(ds.streets[i])));
+    return true;
+  }
   constructor(readonly ds: Dataset, readonly rng: () => number = Math.random) {
     for (const it of ds.intersections)
       for (const a of it.s)
@@ -121,12 +148,21 @@ export class TaskFactory {
     return s.c;
   }
   private near(s: Street, maxDist: number, filter: (x: Street) => boolean) {
-    return this.ds.streets.filter((x) => x.idx !== s.idx && x.name !== s.name && haversine(this.center(x), this.center(s)) <= maxDist && filter(x));
+    return this.ds.streets.filter((x) => x.idx !== s.idx && x.name !== s.name && this.inScope(x) && haversine(this.center(x), this.center(s)) <= maxDist && filter(x));
+  }
+  /** Bezirke des Gebiets (bei gezeichneten Gebieten: Bezirke, in denen Straßen des Gebiets liegen) */
+  private districtsOf(area: AreaFilter | null | undefined): string[] {
+    const a = area ?? this.scope;
+    if (!a) return this.ds.meta.districts;
+    if (a.districts.length) return a.districts;
+    return [...new Set(this.ds.streets.filter((s) => a.hasStreet(s) && s.d[0]).map((s) => s.d[0].n))];
   }
   private touchesStreet(a: number, b: number) {
     return this.touches.get(a)?.has(b) ?? false;
   }
-  private options(correct: Street[], wrong: Street[], n = 4): Option[] | null {
+  private options(correct: Street[], wrongIn: Street[], n = 4): Option[] | null {
+    if (!correct[0] || !this.inScope(correct[0])) return null;
+    const wrong = wrongIn.filter(this.inScope);
     const wrongNames = [...new Set(wrong.map((s) => s.name))].filter((nm) => !correct.some((c) => c.name === nm));
     if (wrongNames.length < n - 1) return null;
     const ws = shuffle(wrongNames, this.rng).slice(0, n - 1);
@@ -141,7 +177,7 @@ export class TaskFactory {
     const ds = this.ds;
     const p = ds.nodes[it.n];
     const correctLabel = ds.intersectionLabel(it);
-    const others = ds.intersections.filter((o) => o !== it && haversine(ds.nodes[o.n], p) < 1500 && ds.intersectionLabel(o) !== correctLabel);
+    const others = ds.intersections.filter((o) => o !== it && this.nodeInScope(o.n) && haversine(ds.nodes[o.n], p) < 1500 && ds.intersectionLabel(o) !== correctLabel);
     // bevorzugt Kreuzungen, die eine Straße gemeinsam haben (verwechselbar)
     const similar = shuffle(others.filter((o) => o.s.some((x) => it.s.includes(x))), this.rng);
     const rest = shuffle(others, this.rng);
@@ -321,9 +357,9 @@ export class TaskFactory {
     return out;
   }
   private multiOptions(correct: Street[], wrong: Street[], nCorrect: number, nWrong: number): Option[] | null {
-    const c = shuffle([...new Map(correct.filter((x) => this.uniqueName(x)).map((x) => [x.name, x])).values()], this.rng).slice(0, nCorrect);
+    const c = shuffle([...new Map(correct.filter((x) => this.uniqueName(x) && this.inScope(x)).map((x) => [x.name, x])).values()], this.rng).slice(0, nCorrect);
     const cNames = new Set(c.map((x) => x.name));
-    const w = shuffle([...new Map(wrong.filter((x) => this.uniqueName(x) && !cNames.has(x.name)).map((x) => [x.name, x])).values()], this.rng).slice(0, nWrong);
+    const w = shuffle([...new Map(wrong.filter((x) => this.uniqueName(x) && this.inScope(x) && !cNames.has(x.name)).map((x) => [x.name, x])).values()], this.rng).slice(0, nWrong);
     if (c.length < 2 || w.length < 2) return null;
     return shuffle([...c.map((x) => ({ label: x.name, correct: true, streets: [x.idx] })), ...w.map((x) => ({ label: x.name, correct: false, streets: [x.idx] }))], this.rng);
   }
@@ -432,8 +468,9 @@ export class TaskFactory {
   /** Welche Straße führt aus dem Bezirk hinaus? */
   hinaus(area?: AreaFilter | null, district?: string, forced?: Street): ChoiceTask | null {
     const ds = this.ds;
-    const D = district ?? this.pick(area?.districts.length ? area.districts : ds.meta.districts)!;
-    const leaving = ds.streets.filter((s) => s.d.length >= 2 && s.d.some((d) => d.n === D && d.s >= 0.15) && s.d.some((d) => d.n !== D && d.s >= 0.15) && this.uniqueName(s) && s.len > 300);
+    const D = district ?? this.pick(this.districtsOf(area))!;
+    if (!D) return null;
+    const leaving = ds.streets.filter((s) => s.d.length >= 2 && s.d.some((d) => d.n === D && d.s >= 0.15) && s.d.some((d) => d.n !== D && d.s >= 0.15) && this.uniqueName(s) && s.len > 300 && this.inScope(s));
     const inside = ds.streets.filter((s) => s.d.length === 1 && s.d[0].n === D && s.len > 300 && this.uniqueName(s));
     const c = forced ?? this.pick(leaving);
     if (!c) return null;
@@ -472,7 +509,7 @@ export class TaskFactory {
   /** Welche Straßen gehören zum Bezirk? */
   bereich(area?: AreaFilter | null, district?: string): MultiTask | null {
     const ds = this.ds;
-    const D = district ?? this.pick(area?.districts.length ? area.districts : ds.meta.districts)!;
+    const D = district ?? this.pick(this.districtsOf(area))!;
     const dist = ds.districts.find((d) => d.name === D);
     if (!dist) return null;
     const inside = ds.streets.filter((s) => s.d.length === 1 && s.d[0].n === D && s.len > 250);
@@ -561,6 +598,7 @@ export class TaskFactory {
     const types = opts.types?.length ? opts.types : (Object.keys(TASK_LABEL) as TaskType[]);
     const diff = opts.difficulty ?? 2;
     const area = opts.area ?? null;
+    this.scope = area;
     const streets = ds.streets.filter((s) => (!area || area.hasStreet(s)) && ds.streetDifficulty(s) <= diff);
     const ints = ds.intersections.filter((it) => (!area || area.hasNode(it.n)) && it.s.every((i) => ds.streetDifficulty(ds.streets[i]) <= diff));
     const out: NetworkTask[] = [];
@@ -569,13 +607,13 @@ export class TaskFactory {
     for (const key of opts.dueKeys ?? []) {
       if (out.length >= opts.count) break;
       const t = this.fromKey(key);
-      if (t && types.includes(t.type) && !used.has(t.key)) { out.push(t); used.add(t.key); }
+      if (t && types.includes(t.type) && !used.has(t.key) && this.taskInScope(t)) { out.push(t); used.add(t.key); }
     }
     let guard = 0;
     while (out.length < opts.count && guard++ < opts.count * 40) {
       const type = this.pick(types)!;
       const t = this.byType(type, streets, ints, area);
-      if (t && !used.has(t.key)) { out.push(t); used.add(t.key); }
+      if (t && !used.has(t.key) && this.taskInScope(t)) { out.push(t); used.add(t.key); }
     }
     return out;
   }

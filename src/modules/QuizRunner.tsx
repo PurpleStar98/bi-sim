@@ -57,7 +57,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded 
   const evaluating = useRef(new Set<number>());
   const labels = useKnownLabels(ds, street ? new Set((ds.byStreetName.get(street.name) ?? []).map((s) => s.idx)) : undefined);
   const known = useMemo(() => new Set(labels ?? []), [labels]);
-  const tipList = useMemo(() => (street && settings.tipsEnabled ? tipsFindStreet(ds, street, { areaDistricts: area?.districts, known }) : []), [ds, street, area, known, settings.tipsEnabled]);
+  const tipList = useMemo(() => (street && settings.tipsEnabled ? tipsFindStreet(ds, street, { areaDistricts: area?.districts, known, area }) : []), [ds, street, area, known, settings.tipsEnabled]);
   const locked = !!entry.res || series.evaluated;
   const tips = makeTipsCtl(tipList, entry.tipsN ?? 0, (n) => series.patch(idx, { tipsN: n }), locked);
 
@@ -117,7 +117,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded 
     const base: StreetAnswer & { tap: LngLat; timeout?: boolean } = e.tap
       ? { ...scoreStreetAnswer(ds, s, e.tap, tol), tap: e.tap }
       : { dist: Infinity, nearest: s.c, score: 0, grade: 'daneben', gradeLabel: e.timeout ? 'Zeit abgelaufen' : 'Nicht beantwortet', tap: s.c, timeout: true, errorType: e.timeout ? 'zeit' : 'ausgelassen' };
-    const t = makeTipsCtl(settings.tipsEnabled ? tipsFindStreet(ds, s, { areaDistricts: area?.districts, known }) : [], e.tipsN ?? 0, () => {});
+    const t = makeTipsCtl(settings.tipsEnabled ? tipsFindStreet(ds, s, { areaDistricts: area?.districts, known, area }) : [], e.tipsN ?? 0, () => {});
     const final = t.apply(base.score);
     const item = await recordAnswer({
       id: streetItemId(s.id), kind: 'street', ref: s.id, label: ds.streetLabel(s), district: ds.primaryDistrict(s) ?? undefined,

@@ -13,6 +13,7 @@
  * „selbstständig gelöst“ (für „gefestigt“ ist eine Lösung ohne Tipp nötig, siehe stats/knowledge.ts).
  */
 import type { Dataset, Street } from '../data/dataset';
+import type { AreaFilter } from '../data/areas';
 import { bearing, haversine, LocalProjection, pointAlong, type LngLat } from '../geo/geo';
 import { compassName8, relativeSide, scoreCompass } from '../geo/heading';
 import { normalizeName } from './names';
@@ -94,11 +95,13 @@ function districtText(s: Street): string | null {
 }
 
 /** Querstraßen einer Straße, bevorzugt bekannte und wichtige; ohne ausgeschlossene Namen */
-export function crossingStreets(ds: Dataset, s: Street, exclude: Set<string>, known?: Set<number>): Street[] {
+export function crossingStreets(ds: Dataset, s: Street, exclude: Set<string>, known?: Set<number>, area?: AreaFilter | null): Street[] {
   const others = new Map<number, Street>();
   for (const it of ds.intersectionsByStreet.get(s.idx) ?? []) for (const o of it.s) if (o !== s.idx) others.set(o, ds.streets[o]);
-  return [...others.values()]
-    .filter((o) => o.name !== s.name && !exclude.has(normalizeName(o.name)))
+  const all = [...others.values()].filter((o) => o.name !== s.name && !exclude.has(normalizeName(o.name)));
+  // Bezugsstraßen bevorzugt aus dem Trainingsgebiet (nur wenn es dort keine gibt, eine Grenzstraße)
+  const inside = area ? all.filter((o) => area.hasStreet(o)) : all;
+  return (inside.length ? inside : all)
     .sort((a, b) => Number(known?.has(b.idx) ?? 0) - Number(known?.has(a.idx) ?? 0) || a.rank - b.rank || b.len - a.len);
 }
 
@@ -193,12 +196,12 @@ function nameTips(name: string, idPrefix = 'name', label = ''): Tip[] {
 // ------------------------------------------------------------ Strategien je Aufgabentyp
 
 /** Straße auf der Karte finden (Name bekannt): Bezirk → Querstraße → großer Kreis → kleiner Kreis */
-export function tipsFindStreet(ds: Dataset, s: Street, opts: { areaDistricts?: string[]; known?: Set<number> } = {}): Tip[] {
+export function tipsFindStreet(ds: Dataset, s: Street, opts: { areaDistricts?: string[]; known?: Set<number>; area?: AreaFilter | null } = {}): Tip[] {
   const rng = seededRng(`find:${s.id}`);
   const tips: Tip[] = [];
   const dt = districtText(s);
   if (dt && !(opts.areaDistricts?.length === 1 && opts.areaDistricts[0] === s.d[0]?.n)) tips.push({ id: 'kontext-bezirk', kind: 'kontext', title: 'Stadtbezirk', text: `Die Straße liegt im Stadtbezirk ${dt}.`, cost: 0.1, district: s.d[0]?.s >= 0.6 ? s.d[0].n : undefined });
-  const cross = crossingStreets(ds, s, new Set([normalizeName(s.name)]), opts.known)[0];
+  const cross = crossingStreets(ds, s, new Set([normalizeName(s.name)]), opts.known, opts.area)[0];
   if (cross) tips.push({ id: 'netz-kreuzt', kind: 'netz', title: 'Zusammenhang', text: `Sie trifft auf die ${cross.name}${cross.dup ? ` (${cross.d[0]?.n ?? ''})` : ''}.`, cost: 0.15 });
   const big = Math.round(Math.max(900, Math.min(1600, s.len * 0.6)) / 100) * 100;
   tips.push({ id: 'bereich-weit', kind: 'bereich', title: 'Grobe Eingrenzung', text: `Ein Teil der Straße liegt im markierten Kreis (Radius ${(big / 1000).toFixed(1).replace('.', ',')} km).`, cost: 0.15, circle: containingCircle(streetPoint(ds, s, rng), big, rng) });
@@ -207,7 +210,7 @@ export function tipsFindStreet(ds: Dataset, s: Street, opts: { areaDistricts?: s
 }
 
 /** Straßennamen nennen (Ort bekannt/gezeigt): Umgebung → Querstraße → Namensfragmente */
-export function tipsNameStreet(ds: Dataset, s: Street, opts: { at?: LngLat; exclude?: string[]; prevStreet?: string; showDistrict?: boolean; known?: Set<number> } = {}): Tip[] {
+export function tipsNameStreet(ds: Dataset, s: Street, opts: { at?: LngLat; exclude?: string[]; prevStreet?: string; showDistrict?: boolean; known?: Set<number>; area?: AreaFilter | null } = {}): Tip[] {
   const tips: Tip[] = [];
   const exclude = new Set([s.name, ...(opts.exclude ?? [])].map(normalizeName));
   if (opts.prevStreet && !exclude.has(normalizeName(opts.prevStreet))) tips.push({ id: 'kontext-vorher', kind: 'kontext', title: 'Vorherige Straße', text: `Du kommst von der ${opts.prevStreet}.`, cost: 0.1 });
@@ -215,7 +218,7 @@ export function tipsNameStreet(ds: Dataset, s: Street, opts: { at?: LngLat; excl
     const d = opts.at ? ds.districtOf(opts.at) : s.d[0]?.n;
     if (d) tips.push({ id: 'kontext-bezirk', kind: 'kontext', title: 'Stadtbezirk', text: `Die Straße liegt im Stadtbezirk ${d}.`, cost: 0.1 });
   }
-  const cross = crossingStreets(ds, s, exclude, opts.known).slice(0, 2);
+  const cross = crossingStreets(ds, s, exclude, opts.known, opts.area).slice(0, 2);
   if (cross.length) tips.push({ id: 'netz-kreuzt', kind: 'netz', title: 'Zusammenhang', text: `Sie trifft auf ${cross.map((c) => `die ${c.name}`).join(' und ')}.`, cost: 0.15 });
   tips.push(...nameTips(s.name));
   return safeTips(tips, [s.name, ...(opts.exclude ?? [])]);

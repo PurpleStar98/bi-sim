@@ -13,6 +13,7 @@
 import type { Dataset, Street } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
 import { buildAreaFilter } from '../data/areas';
+import { AreaScope, districtWithin } from '../data/scope';
 import type { KnowledgeModel, Mode } from '../stats/knowledge';
 import { StreetResolver, streetEstimate, topErrors } from '../stats/knowledge';
 import { TaskFactory, type NetworkTask, type TaskType } from '../tasks/networkTasks';
@@ -75,10 +76,6 @@ interface Ctx extends PlanInput {
   factory: TaskFactory;
 }
 
-function streetIdsOfItem(res: StreetResolver, it: LearnItem) {
-  return res.forItem(it.id);
-}
-
 /** Bezirk mit dem größten Handlungsbedarf (schwach + fällig) */
 function focusDistrict(rows: { s: Street; level: string; due: number }[]) {
   const score = new Map<string, number>();
@@ -123,7 +120,7 @@ function weakSteps(c: Ctx, weak: Street[], label: string): PlanStep[] {
 }
 
 export function planDaily(input: PlanInput): Plan {
-  const c: Ctx = { ...input, rng: input.rng ?? Math.random, now: input.now ?? Date.now(), factory: new TaskFactory(input.ds, input.rng ?? Math.random) };
+  const c: Ctx = { ...input, rng: input.rng ?? Math.random, now: input.now ?? Date.now(), factory: new TaskFactory(input.ds, input.rng ?? Math.random).setScope(input.area) };
   const { ds, items, model, area } = c;
   const res = new StreetResolver(ds);
   const units = Math.max(10, Math.round((input.minutes * 60) / 25));
@@ -134,7 +131,9 @@ export function planDaily(input: PlanInput): Plan {
   });
   const trained = rows.filter((r) => r.level !== 'none').length;
   const weak = rows.filter((r) => r.level === 'rot' || r.level === 'orange').sort((a, b) => (streetEstimate(a.k, 'gesamt').value ?? 1) - (streetEstimate(b.k, 'gesamt').value ?? 1));
-  const dueItems = items.filter((it) => isDue(it, c.now) && (!area || streetIdsOfItem(res, it).some((i) => area.hasStreet(ds.streets[i])) || !streetIdsOfItem(res, it).length));
+  // fällige Wiederholungen nur aus dem Gebiet (zentrale Gebietslogik)
+  const scope = new AreaScope(ds, area);
+  const dueItems = items.filter((it) => isDue(it, c.now) && scope.learnItem(it));
   const fd = focusDistrict(rows);
 
   // Anteile
@@ -176,7 +175,7 @@ export function planDaily(input: PlanInput): Plan {
   if (nDue > 0 && dueItems.length) {
     const streets = dueStreetItems.slice(0, Math.ceil(nDue * 0.6)).map((i) => ds.streets[res.forItem(i.id)[0]]).filter(Boolean);
     if (streets.length) steps.push({ kind: 'quiz', title: `Fällige Wiederholungen: Straßen (${streets.length})`, reason: `${dueStreetItems.length} Straßen haben ihren Wiederholungstermin erreicht – Abstände wachsen, wenn du sie weißt.`, streets });
-    const tasks = dueNet.slice(0, Math.max(1, nDue - streets.length)).map((i) => c.factory.fromKey(i.id)).filter((t): t is NetworkTask => !!t);
+    const tasks = dueNet.slice(0, Math.max(1, nDue - streets.length)).map((i) => c.factory.fromKey(i.id)).filter((t): t is NetworkTask => !!t && c.factory.taskInScope(t));
     if (tasks.length) steps.push({ kind: 'net', title: `Fällige Wiederholungen: Kreuzungen & Zusammenhänge (${tasks.length})`, reason: `${dueNet.length} Kreuzungs-/Zusammenhangsaufgaben sind fällig.`, tasks });
   }
   // 2. Schwächen (mit geografischem Schwerpunkt)
@@ -201,8 +200,11 @@ export function planDaily(input: PlanInput): Plan {
     const tasks = c.factory.generate({ count: Math.max(3, nRaum), area, types: ['kreuzung-namen', 'kreuzung-benennen', 'achse'], difficulty: 1 });
     if (tasks.length) steps.push({ kind: 'net', title: `Erste Kreuzungen (${tasks.length})`, reason: 'Einstieg: Kreuzungen und Achsen der Hauptstraßen als Grundgerüst kennenlernen.', tasks });
   } else if (nRaum > 0) {
-    const fdArea = fd && (!area || area.districts.includes(fd.name) || !area.districts.length) ? buildAreaFilter(ds, { name: fd.name, districts: [fd.name], polygons: [] }, `d:${fd.name}`) : area;
-    const tasks = c.factory.generate({ count: nRaum, area: fdArea ?? area, types: SPATIAL_TYPES, difficulty: trained < 60 ? 1 : 2 });
+    // Schwerpunktbezirk immer innerhalb des gewählten Gebiets (Schnittmenge, nie der ganze Bezirk)
+    const fdArea = fd ? districtWithin(ds, area, fd.name) : area;
+    let tasks = c.factory.generate({ count: nRaum, area: fdArea ?? area, types: SPATIAL_TYPES, difficulty: trained < 60 ? 1 : 2 });
+    if (tasks.length < Math.min(2, nRaum)) tasks = c.factory.generate({ count: nRaum, area, types: SPATIAL_TYPES, difficulty: trained < 60 ? 1 : 2 });
+    c.factory.setScope(area);
     if (tasks.length) steps.push({ kind: 'net', title: `Räumliche Zusammenhänge (${tasks.length})`, reason: `Straßen als Netz verstehen: Nähe, Abfolge, Verbindungen, Bezirke${fd ? ` – Schwerpunkt ${fd.name}` : ''}.`, tasks });
   }
   // 5. Simulation oder Route (je nachdem, was schwächer ist)
@@ -213,7 +215,8 @@ export function planDaily(input: PlanInput): Plan {
     const stage = simStageFor(model, c.now);
     if (preferRoute) {
       const sp = input.startPoint;
-      const t0 = generateRouteTask(ds, { difficulty: 1, area, rng: c.rng, from: sp ? { node: sp.node } : undefined }) ?? (sp ? generateRouteTask(ds, { difficulty: 1, rng: c.rng, from: { node: sp.node } }) : null);
+      // Ziel immer im Gebiet; vom eigenen Startpunkt aus, falls gewählt (kein Ausweichen auf ganz Bielefeld)
+      const t0 = generateRouteTask(ds, { difficulty: 1, area, rng: c.rng, from: sp ? { node: sp.node } : undefined }) ?? (sp ? generateRouteTask(ds, { difficulty: 2, area, rng: c.rng, from: { node: sp.node } }) : null);
       const t = t0 && sp ? { ...t0, start: { ...t0.start, label: sp.label } } : t0;
       if (t) steps.push({ kind: 'route', title: sp ? `Route ab ${sp.label}` : 'Route planen', reason: Number.isFinite(routeVal) ? 'Routenkenntnis ist derzeit schwächer als die Simulation.' : 'Verbindungen im Netz üben.', task: t });
     } else steps.push({ kind: 'sim', title: `Orientierungssimulation (Stufe ${stage})`, reason: Number.isFinite(simVal) ? `Stufe nach deinem bisherigen Simulationsergebnis gewählt.` : 'Position in der Stadt einordnen.', simStage: stage, area });
@@ -232,7 +235,7 @@ export function planDaily(input: PlanInput): Plan {
 export function planFocus(
   input: PlanInput & { streets?: Street[]; set?: 'weak' | 'due' | 'untrained' | 'auto'; mode?: Mode; kind?: 'sim' | 'all' },
 ): Plan {
-  const c: Ctx = { ...input, rng: input.rng ?? Math.random, now: input.now ?? Date.now(), factory: new TaskFactory(input.ds, input.rng ?? Math.random) };
+  const c: Ctx = { ...input, rng: input.rng ?? Math.random, now: input.now ?? Date.now(), factory: new TaskFactory(input.ds, input.rng ?? Math.random).setScope(input.area) };
   const { ds, model, area } = c;
   const mode = input.mode ?? 'gesamt';
   let streets = input.streets ?? [];

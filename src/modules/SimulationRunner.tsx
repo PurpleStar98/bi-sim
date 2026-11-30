@@ -11,10 +11,11 @@ import { useSessionLog } from '../learning/session';
 import { MapView, type MapHandle } from '../map/MapView';
 import { useOrientation } from '../map/useOrientation';
 import { kvGet, kvSet } from '../storage/db';
+import { crossingInArea, nearbyNames } from '../tasks/simQuestions';
 import { createProvider, MapillaryProvider, PanoramaxProvider, rankImages, type StreetImage } from '../streetview/provider';
 import { correctionMap, imageKey, type ImageCorrection } from '../learning/corrections';
 import { useSettings } from '../settings/settings';
-import { generateRouteTask, headingOnEdge, nextCrossing, pickSimStart, type RouteTask, type SimStart } from '../tasks/routeTasks';
+import { generateRouteTask, headingOnEdge, pickSimStart, type RouteTask, type SimStart } from '../tasks/routeTasks';
 import { OrientationBar } from '../components/ui';
 import { DelayedChoices, UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
@@ -213,20 +214,15 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ds, area, useStreetView]);
 
-  const nameOptions = useMemo(() => {
-    if (!start) return [];
-    const near = ds.streets.filter((s) => s.name !== start.street.name && !s.dup && haversine(s.c, start.point) < 1500);
-    return shuffle([start.street.name, ...shuffle([...new Set(near.map((s) => s.name))]).slice(0, 3)]);
-  }, [ds, start]);
+  // Antwortoptionen nur aus dem Trainingsgebiet; Querstraße nur, wenn sie im Gebiet liegt
+  const nameOptions = useMemo(() => (start ? shuffle([start.street.name, ...nearbyNames(ds, start.point, [start.street.name], area)]) : []), [ds, start, area]);
 
-  const crossing = useMemo(() => (start ? nextCrossing(ds, start) : null), [ds, start]);
+  const crossing = useMemo(() => (start ? crossingInArea(ds, start, area) : null), [ds, start, area]);
   const crossingOptions = useMemo(() => {
     if (!start || !crossing) return [];
-    const correctNames = new Set(crossing.streets.map((i) => ds.streets[i].name));
-    const correct = ds.streets[crossing.streets[0]].name;
-    const near = ds.streets.filter((s) => !correctNames.has(s.name) && s.name !== start.street.name && haversine(s.c, start.point) < 1200);
-    return shuffle([correct, ...shuffle([...new Set(near.map((s) => s.name))]).slice(0, 3)]);
-  }, [ds, start, crossing]);
+    const correctNames = crossing.streets.map((i) => ds.streets[i].name);
+    return shuffle([correctNames[0], ...nearbyNames(ds, start.point, [...correctNames, start.street.name], area)]);
+  }, [ds, start, crossing, area]);
 
   // Unteraufgaben vor der Routenaufgabe
   const subs = useMemo(() => {

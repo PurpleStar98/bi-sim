@@ -52,14 +52,14 @@ interface Entry {
   res?: Result;
 }
 
-function tipsFor(ds: Dataset, task: NetworkTask): Tip[] {
+function tipsFor(ds: Dataset, task: NetworkTask, area?: AreaFilter | null): Tip[] {
   if (task.mode === 'choice') return tipsEliminate(task.options, task.key);
   if (task.mode === 'multi') return tipsEliminate(task.options, task.key, 0.1).map((t) => ({ ...t, text: t.text.replace('falsche Antwort wurde ausgeblendet', 'nicht zutreffende Straße wurde ausgeblendet') }));
   if (task.mode === 'tap') return task.targets[0] ? tipsLocate(ds, task.targets[0], task.key) : [];
   if (task.names.length === 1) {
     const st = task.revealStreets.map((i) => ds.streets[i]).find((s) => s.name === task.names[0]);
     const others = task.revealStreets.map((i) => ds.streets[i].name).filter((n) => n !== task.names[0]);
-    return st ? tipsNameStreet(ds, st, { at: task.focusPoint, exclude: others }) : [];
+    return st ? tipsNameStreet(ds, st, { at: task.focusPoint, exclude: others, area }) : [];
   }
   return task.focusPoint ? tipsNameIntersection(ds, task.names, task.focusPoint) : [];
 }
@@ -85,7 +85,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
   const session = useSessionLog('kreuzung');
   const orient = useOrientation(handle, null);
   const allNames = useMemo(() => [...new Set(ds.streets.map((s) => s.name))].sort((a, b) => a.localeCompare(b, 'de')), [ds]);
-  const tipList = useMemo(() => (task && settings.tipsEnabled ? tipsFor(ds, task) : []), [ds, task, settings.tipsEnabled]);
+  const tipList = useMemo(() => (task && settings.tipsEnabled ? tipsFor(ds, task, area) : []), [ds, task, settings.tipsEnabled, area]);
   const tips = makeTipsCtl(tipList, entry.tipsN ?? 0, (n) => series.patch(idx, { tipsN: n }), locked);
   const removed = new Set(tips.used.flatMap((t) => t.removeOptions ?? []));
   const inputs = entry.inputs ?? (task?.mode === 'name' ? task.names.map(() => '') : []);
@@ -234,7 +234,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
     if (!t || entries[i]?.res || evaluating.current.has(i)) return;
     evaluating.current.add(i);
     const base = scoreEntry(t, e, giveUp);
-    const tc = makeTipsCtl(settings.tipsEnabled ? tipsFor(ds, t) : [], e.tipsN ?? 0, () => {});
+    const tc = makeTipsCtl(settings.tipsEnabled ? tipsFor(ds, t, area) : [], e.tipsN ?? 0, () => {});
     const final = tc.apply(base.score);
     const ms = e.ms ?? performance.now() - (shownAt.current[i] ?? performance.now());
     await recordAnswer({
