@@ -32,6 +32,8 @@ export interface PlanStep {
   task?: RouteTask;
   simStage?: number;
   area?: AreaFilter | null;
+  /** Straßen, die während der Fragen nicht beschriftet werden (z. B. alle Straßen eines Nachbarschaftsbereichs) */
+  hideLabels?: number[];
 }
 export interface Plan {
   goal: string;
@@ -42,7 +44,7 @@ export interface Plan {
 export const REMEDIATION: Record<string, TaskType[]> = {
   'kreuzung-nicht-erkannt': ['kreuzung-benennen', 'kreuzung-namen', 'umfeld'],
   'richtung-falsch': ['richtung', 'lage', 'achse'],
-  nachbarstrasse: ['kreuzt', 'parallel', 'nahe', 'zwischen'],
+  nachbarstrasse: ['nachbar', 'kreuzt', 'parallel', 'nahe'],
   namensvetter: ['bereich', 'hinaus', 'nahe'],
   'falscher-bezirk': ['bereich', 'lage', 'hinaus', 'nahe'],
   'falsche-gegend': ['lage', 'nahe', 'achse', 'kreuzt'],
@@ -56,7 +58,7 @@ export const REMEDIATION: Record<string, TaskType[]> = {
   ausgelassen: ['nahe', 'kreuzt', 'lage'],
 };
 const DEFAULT_REMEDIATION: TaskType[] = ['kreuzt', 'nahe', 'lage', 'kreuzung-benennen', 'zwischen', 'verbindung'];
-const SPATIAL_TYPES: TaskType[] = ['nahe', 'zwischen', 'verbindung', 'hinaus', 'umfeld', 'bereich', 'achse', 'kreuzt', 'lage', 'parallel', 'kreuzung-benennen'];
+const SPATIAL_TYPES: TaskType[] = ['nachbar', 'nahe', 'zwischen', 'verbindung', 'hinaus', 'umfeld', 'bereich', 'achse', 'kreuzt', 'lage', 'parallel', 'kreuzung-benennen'];
 
 export interface PlanInput {
   ds: Dataset;

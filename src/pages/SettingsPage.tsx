@@ -59,6 +59,10 @@ export function SettingsPage() {
           <p className="muted small">Gilt für Quiz, Kreuzungen, Routen und Simulation. Auf jeder Karte oben links umschaltbar – die letzte Wahl wird gemerkt. Luftbilder: Geobasis NRW, benötigen Internet.</p>
         </div>
         <label className="check">
+          <input type="checkbox" checked={settings.imageryRoads} onChange={(e) => update({ imageryRoads: e.target.checked })} data-testid="imagery-roads" /> Straßen über dem Luftbild einzeichnen
+        </label>
+        <p className="muted small">Das Luftbild bleibt Hintergrund, das Straßennetz liegt als feine Linien darüber (ohne Namen) – erleichtert die Zuordnung von Kreuzungen und Straßenverläufen.</p>
+        <label className="check">
           <input type="checkbox" checked={settings.labelKnown} onChange={(e) => update({ labelKnown: e.target.checked })} /> Straßen, deren Lage ich sicher kenne (Straßenerkennung „gefestigt“), auf den Karten beschriften
         </label>
         <p className="muted small">Die Beschriftung verschwindet automatisch, wenn eine Straße den Status verliert. Straßen, nach denen gerade gefragt wird, werden nie beschriftet.</p>

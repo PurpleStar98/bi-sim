@@ -83,12 +83,18 @@ export function UndoBar({ ctl, inline }: { ctl: ReturnType<typeof useDelayedComm
 }
 
 /** Auswahlknöpfe mit kurzer Bedenkzeit: Tippen markiert, nach der Bedenkzeit wird gewertet (Rückgängig/andere Wahl möglich) */
+/** Längenklasse der Antwortfelder: lange Texte (z. B. mehrere Straßennamen) einspaltig statt eng umbrochen */
+export function choiceLenClass(labels: string[]): string {
+  const max = Math.max(0, ...labels.map((l) => l.length));
+  return max > 32 ? 'long xlong' : max > 20 ? 'long' : '';
+}
+
 export function DelayedChoices({ options, onPick, className = 'choices', label = 'Antwortmöglichkeiten', columns, disabled }: { options: string[]; onPick: (o: string, i: number) => void; className?: string; label?: string; columns?: number; /** durch Tipps ausgeblendete Optionen */ disabled?: Set<number> }) {
   const ctl = useDelayedCommit();
   const [pending, setPending] = useState<number | null>(null);
   return (
     <>
-      <div className={className} role="group" aria-label={label} style={columns ? { gridTemplateColumns: `repeat(${columns}, 1fr)` } : undefined}>
+      <div className={`${className} ${columns ? '' : choiceLenClass(options)}`} role="group" aria-label={label} style={columns ? { gridTemplateColumns: `repeat(${columns}, 1fr)` } : undefined}>
         {options.map((o, i) => (
           <button
             key={o}

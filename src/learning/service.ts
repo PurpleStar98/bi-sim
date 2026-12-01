@@ -1,5 +1,5 @@
 /** Verbindet Lernlogik und Speicherung: Antwort verbuchen, Lernstand laden. */
-import { addAttempt, allItems, getItem, putItem, type Attempt } from '../storage/db';
+import { addAttempt, allItems, attemptsForItem, getItem, putItem, type Attempt } from '../storage/db';
 import { newItem, review, type ItemKind, type LearnItem } from './srs';
 
 export async function recordAnswer(args: {
@@ -16,9 +16,19 @@ export async function recordAnswer(args: {
   detail?: Record<string, unknown>;
   /** IDs der betroffenen Straßen (für Heatmap und Fehleranalyse) */
   streets?: string[];
+  /**
+   * Eindeutiger Schlüssel der Antwort innerhalb einer fortsetzbaren Sitzung (z. B. Tagestraining).
+   * Ist eine Antwort mit diesem Schlüssel schon gespeichert, wird sie nicht erneut verbucht – so entstehen
+   * nach einer Unterbrechung und Wiederaufnahme keine doppelten Lernereignisse.
+   */
+  dedupeKey?: string;
 }): Promise<LearnItem> {
   const now = Date.now();
-  const cur = (await getItem(args.id)) ?? newItem(args.id, args.kind, args.ref, args.label, args.district, now);
+  const existing = await getItem(args.id);
+  if (args.dedupeKey && (await attemptsForItem(args.id)).some((a) => (a.detail as { dedupeKey?: string } | undefined)?.dedupeKey === args.dedupeKey)) {
+    return existing ?? newItem(args.id, args.kind, args.ref, args.label, args.district, now);
+  }
+  const cur = existing ?? newItem(args.id, args.kind, args.ref, args.label, args.district, now);
   const next = review({ ...cur, label: args.label, district: args.district ?? cur.district }, { score: args.score, ms: args.ms, slowMs: args.slowMs, errorType: args.errorType, now });
   await putItem(next);
   // Zusatzinfos (optional, abwärtskompatibel): Fehlerart, Tempo-Hinweise, betroffene Straßen
@@ -28,6 +38,7 @@ export async function recordAnswer(args: {
   if (args.score >= 0.75 && args.slowMs && args.ms > args.slowMs) detail.slow = true; // richtig, aber langsam
   if (args.streets?.length) detail.streets = args.streets;
   if (args.slowMs) detail.slowMs = args.slowMs; // für eine spätere Neuberechnung des Lernstands
+  if (args.dedupeKey) detail.dedupeKey = args.dedupeKey;
   await addAttempt({ ts: now, kind: args.kind, itemId: args.id, module: args.module, score: args.score, ms: args.ms, detail, district: args.district });
   return next;
 }

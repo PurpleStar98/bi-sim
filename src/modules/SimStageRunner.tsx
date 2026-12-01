@@ -27,9 +27,10 @@ import { inArea } from '../data/scope';
 import { generateTrack, maneuverText, startText, fmtDist, type Track } from '../tasks/track';
 import { NameInput } from '../components/NameInput';
 import { OrientationBar } from '../components/ui';
-import { DelayedChoices, UndoBar, useDelayedCommit } from '../components/UndoBar';
+import { choiceLenClass, DelayedChoices, UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { makeTipsCtl, TipButton, TipList, useTips } from '../components/Tips';
 import { SubtaskNav, toneOfScore, useSeries, type SubStatus } from '../components/SubtaskNav';
+import { useAnswerKey, useStepRef, useStepState } from '../components/StepMemory';
 import { DontKnow, type GiveUp } from '../components/DontKnow';
 import { ImageCorrectionPanel } from '../components/ImageCorrection';
 import { findSimStart, frHint, historyEntry, imageDetail, type SimHistoryEntry } from './SimulationRunner';
@@ -75,7 +76,7 @@ function StreetAnswer({ help, options, names, value, onChange, onSubmit, onGiveU
   if (help === 'auswahl') {
     if (deferred)
       return (
-        <div className="choices" role="group" aria-label={label ?? 'Antwortmöglichkeiten'}>
+        <div className={`choices ${choiceLenClass(options)}`} role="group" aria-label={label ?? 'Antwortmöglichkeiten'}>
           {options.map((o, i) => (
             <button key={o} type="button" className={`btn choice ${value === o ? 'selected' : ''} ${removed?.has(i) ? 'removed' : ''}`} disabled={removed?.has(i)} aria-pressed={value === o} onClick={() => onChange(o)}>
               {o}
@@ -183,18 +184,20 @@ interface QEntry {
 function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true, embedded, onDone, onNext }: Props) {
   const { settings } = useSettings();
   const names = useNames(ds);
-  const [mode] = useState(settings.seriesFeedback);
-  const [start, setStart] = useState<SimStart | null>(null);
-  const [image, setImage] = useState<StreetImage | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const [kind2, setKind2] = useState<string | null>(null);
+  // fortsetzbar (Tagestraining): Startort, Foto, Fragenauswahl und Antworten bleiben nach einer Unterbrechung gleich
+  const [mode] = useStepState('mode', settings.seriesFeedback);
+  const [start, setStart] = useStepState<SimStart | null>('pos.start', null);
+  const [image, setImage] = useStepState<StreetImage | null>('pos.image', null);
+  const [note, setNote] = useStepState<string | null>('pos.note', null);
+  const [kind2, setKind2] = useStepState<string | null>('pos.kind2', null);
+  const answerKey = useAnswerKey();
   const [handle, setHandle] = useState<MapHandle | null>(null);
   const [imagery, setImagery] = useState(settings.imagery);
-  const [recorded, setRecorded] = useState<{ avg: number; scores: Record<string, number> } | null>(null);
+  const [recorded, setRecorded] = useStepState<{ avg: number; scores: Record<string, number> } | null>('pos.recorded', null);
   const [correcting, setCorrecting] = useState(false);
   const [corrNote, setCorrNote] = useState<string | null>(null);
   /** Positionsfrage: erst den Ort ansehen (Nahansicht), dann auf der Übersichtskarte tippen */
-  const [peek, setPeek] = useState(true);
+  const [peek, setPeek] = useStepState('pos.peek', true);
   const t0 = useRef(0);
   const session = useSessionLog('simulation');
   const tapCtl = useDelayedCommit();
@@ -202,6 +205,11 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
 
   useEffect(() => {
     let alive = true;
+    // wiederaufgenommen: denselben Startort weiterverwenden
+    if (start) {
+      t0.current = performance.now();
+      return;
+    }
     findSimStart(ds, area, settings, useStreetView).then(async (r) => {
       if (!alive) return;
       if (stage === 2 && r.start) {
@@ -421,7 +429,7 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
     const result = { avg, scores };
     setRecorded(result);
     await recordAnswer({
-      id: `location:${start.street.id}`, kind: 'location', ref: start.street.id, label: `Standort ${start.street.name}`, district: start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 120000, errorType,
+      id: `location:${start.street.id}`, kind: 'location', ref: start.street.id, label: `Standort ${start.street.name}`, district: start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 120000, errorType, dedupeKey: answerKey('end'),
       detail: { stage, help, ...scores, answers, ...imageDetail(start, image), ...(tipIds.length ? { tips: tipIds, tipCost: Math.round((cost / n) * 100) / 100, rawScore: Math.round((raw / n) * 1000) / 1000 } : {}), headingSource: start.headingSource },
       streets: [start.street.id],
     });
@@ -542,7 +550,7 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
       {!locked && q.kind === 'compass' && <CompassAnswer deferred={deferred} removed={removed} selected={typeof entry.value === 'number' ? entry.value : undefined} onAnswer={(sec) => answer(sec)} />}
       {!locked && (q.kind === 'district' || q.kind === 'choice') &&
         (deferred ? (
-          <div className="choices" role="group" aria-label="Antwortmöglichkeiten">
+          <div className={`choices ${choiceLenClass(q.options!)}`} role="group" aria-label="Antwortmöglichkeiten">
             {q.options!.map((o, i) => (
               <button key={o} type="button" className={`btn choice ${entry.value === o ? 'selected' : ''} ${removed.has(i) ? 'removed' : ''}`} disabled={removed.has(i)} aria-pressed={entry.value === o} onClick={() => answer(o)}>
                 {o}
@@ -617,8 +625,9 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
 // ------------------------------------------------------------ Stufe 5: mentale Route
 
 function MentalStage({ ds, area, embedded, onDone, fixedStart }: Props) {
-  const [task, setTask] = useState<RouteTask | null | undefined>(undefined);
+  const [task, setTask] = useStepState<RouteTask | null | undefined>('mental.task', undefined);
   useEffect(() => {
+    if (task) return; // wiederaufgenommen: dieselbe Aufgabe
     const from = fixedStart ? { node: fixedStart.node } : undefined;
     // nur im Trainingsgebiet (kein Ausweichen auf ganz Bielefeld); vom Startpunkt aus ggf. größere Entfernung
     const t = generateRouteTask(ds, { difficulty: 1, area, intersectionsOnly: true, from }) ?? generateRouteTask(ds, { difficulty: 2, area, intersectionsOnly: true, from, range: [300, 20000] });
@@ -642,16 +651,18 @@ type Event = { type: 'drive'; text: string; m?: number } | { type: 'ask-street';
 function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: Props & { variant: 'described' | 'follow' | 'hard' }) {
   const names = useNames(ds);
   const { settings } = useSettings();
-  const [track, setTrack] = useState<Track | null | undefined>(undefined);
-  const [ei, setEi] = useState(0);
-  const [fb, setFb] = useState<{ ok: boolean; text: string } | null>(null);
+  // fortsetzbar (Tagestraining): Strecke, Fortschritt, Teilbewertungen und Eingaben bleiben erhalten
+  const [track, setTrack] = useStepState<Track | null | undefined>('track.track', undefined);
+  const [ei, setEi] = useStepState('track.ei', 0);
+  const [fb, setFb] = useStepState<{ ok: boolean; text: string } | null>('track.fb', null);
   const [handle, setHandle] = useState<MapHandle | null>(null);
-  const [revealed, setRevealed] = useState(false);
-  const [input, setInput] = useState('');
-  const [wrong, setWrong] = useState<{ given: string; street: Street }[]>([]);
-  const scores = useRef<Record<string, number>>({});
-  const tipLog = useRef<{ ids: string[]; cost: number; raw: number; n: number }>({ ids: [], cost: 0, raw: 0, n: 0 });
-  const errors = useRef<string[]>([]);
+  const [revealed, setRevealed] = useStepState('track.revealed', false);
+  const [input, setInput] = useStepState('track.input', '');
+  const [wrong, setWrong] = useStepState<{ given: string; street: Street }[]>('track.wrong', []);
+  const scores = useStepRef<Record<string, number>>('track.scores', {});
+  const tipLog = useStepRef<{ ids: string[]; cost: number; raw: number; n: number }>('track.tipLog', { ids: [], cost: 0, raw: 0, n: 0 });
+  const errors = useStepRef<string[]>('track.errors', []);
+  const answerKey = useAnswerKey();
   const t0 = useRef(0);
   const session = useSessionLog('simulation');
   const tapCtl = useDelayedCommit();
@@ -659,6 +670,10 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
   const nMan = variant === 'described' ? 3 : variant === 'follow' ? 5 : 8;
 
   useEffect(() => {
+    if (track) {
+      t0.current = performance.now();
+      return; // wiederaufgenommen: dieselbe Strecke
+    }
     kvGet<SimHistoryEntry[]>('simHistory', []).then((h) => {
       const fs = fixedStart ? () => simStartAt(ds, fixedStart.node) : undefined;
       // Strecke immer im Trainingsgebiet (auch ab eigenem Startpunkt); kein Ausweichen auf ganz Bielefeld
@@ -728,7 +743,7 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
     const avg = vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length);
     const ids = track.streetsVisited.map((i) => ds.streets[i].id);
     const tl = tipLog.current;
-    await recordAnswer({ id: `location:${track.start.street.id}`, kind: 'location', ref: track.start.street.id, label: `Strecke ab ${track.start.street.name}`, district: track.start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 400000, errorType: errors.current[0], detail: { stage, ...scores.current, ...(tl.ids.length ? { tips: tl.ids, tipCost: Math.round((tl.cost / Math.max(1, tl.n)) * 100) / 100, rawScore: Math.round((tl.raw / Math.max(1, tl.n)) * 1000) / 1000 } : {}) }, streets: ids });
+    await recordAnswer({ id: `location:${track.start.street.id}`, kind: 'location', ref: track.start.street.id, label: `Strecke ab ${track.start.street.name}`, district: track.start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 400000, errorType: errors.current[0], dedupeKey: answerKey('end'), detail: { stage, ...scores.current, ...(tl.ids.length ? { tips: tl.ids, tipCost: Math.round((tl.cost / Math.max(1, tl.n)) * 100) / 100, rawScore: Math.round((tl.raw / Math.max(1, tl.n)) * 1000) / 1000 } : {}) }, streets: ids });
     await saveHistory({ ts: Date.now(), point: track.start.point, street: track.start.street.name, scores: { ...scores.current }, stage });
     await session.finish();
     onDone(avg, scores.current);

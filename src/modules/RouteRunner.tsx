@@ -3,6 +3,7 @@ import type { Dataset } from '../data/dataset';
 import { bearing, formatDistance, haversine, LocalProjection, type LngLat } from '../geo/geo';
 import { scoreFromDistance } from '../learning/quiz';
 import { recordAnswer } from '../learning/service';
+import { useAnswerKey, useStepState } from '../components/StepMemory';
 import { useSessionLog } from '../learning/session';
 import { MapView, type MapHandle } from '../map/MapView';
 import { useOrientation } from '../map/useOrientation';
@@ -39,15 +40,17 @@ interface Props {
 
 export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask, embedded, locateTarget, onTargetFound, info }: Props) {
   const [handle, setHandle] = useState<MapHandle | null>(null);
-  const [input, setInput] = useState<InputMode>('draw');
+  // fortsetzbar (Tagestraining): gezeichnete Linien, gewählte Abschnitte und Zwischenpunkte bleiben erhalten
+  const [input, setInput] = useStepState<InputMode>('route.input', 'draw');
   const [drawing, setDrawing] = useState(true); // true = Zeichnen, false = Karte bewegen
-  const [strokes, setStrokes] = useState<LngLat[][]>([]);
-  const [selected, setSelected] = useState<number[]>([]);
-  const [via, setVia] = useState<number[]>([]);
+  const [strokes, setStrokes] = useStepState<LngLat[][]>('route.strokes', []);
+  const [selected, setSelected] = useStepState<number[]>('route.selected', []);
+  const [via, setVia] = useStepState<number[]>('route.via', []);
+  const answerKey = useAnswerKey();
   const [fb, setFb] = useState<RouteFeedback | null>(null);
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
-  const [found, setFound] = useState<{ dist: number; score: number } | null>(null);
+  const [found, setFound] = useStepState<{ dist: number; score: number } | null>('route.found', null);
   const finding = !!locateTarget && !found;
   const mppAtDraw = useRef(3);
   const t0 = useRef(performance.now());
@@ -144,7 +147,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
     setFound({ dist, score });
     onTargetFound?.(score);
     if (task.target.intersectionId) {
-      await recordAnswer({ id: `intersection:${task.target.intersectionId}`, kind: 'intersection', ref: `intersection:${task.target.intersectionId}`, label: task.target.label.replace(/^Kreuzung /, ''), module: 'route', score, ms: performance.now() - t0.current, slowMs: 30000, errorType: score < 0.5 ? 'falsche-gegend' : undefined, detail: findTips.detail(raw) });
+      await recordAnswer({ id: `intersection:${task.target.intersectionId}`, kind: 'intersection', ref: `intersection:${task.target.intersectionId}`, label: task.target.label.replace(/^Kreuzung /, ''), module: 'route', score, ms: performance.now() - t0.current, slowMs: 30000, dedupeKey: answerKey('find'), errorType: score < 0.5 ? 'falsche-gegend' : undefined, detail: findTips.detail(raw) });
     }
     t0.current = performance.now();
     if (handle) {
@@ -220,7 +223,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
     if (res.score !== null) {
       await recordAnswer({
         id: `route:${task.id}`, kind: 'route', ref: task.id, label: `${task.start.label} → ${task.target.label}`, district: task.district ?? ds.districtOf(task.start.point) ?? undefined,
-        module: 'route', score: res.score, ms, slowMs: 240000, errorType: res.score < 0.5 ? (!res.reachedTarget ? 'nicht-erreicht' : res.turnIssues.length || res.onewayViolations.length ? 'route-unfahrbar' : 'umweg') : undefined,
+        module: 'route', score: res.score, ms, slowMs: 240000, dedupeKey: answerKey('route'), errorType: res.score < 0.5 ? (!res.reachedTarget ? 'nicht-erreicht' : res.turnIssues.length || res.onewayViolations.length ? 'route-unfahrbar' : 'umweg') : undefined,
         streets: [...new Set((res.references[0]?.steps ?? []).map((s) => ds.edges[s.edge].street).filter((x) => x >= 0))].filter((i) => (res.references[0]?.steps ?? []).reduce((a, st) => a + (ds.edges[st.edge].street === i ? ds.edges[st.edge].len : 0), 0) >= 150).map((i) => ds.streets[i].id),
         detail: { input, ratio: res.ratioLen, len: Math.round(res.user.len), ...routeTips.detail(rawScore ?? 0) },
       });

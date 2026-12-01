@@ -8,7 +8,8 @@ import { describeRoute, evaluateRoute, formatDuration, type RouteFeedback } from
 import { pathGeometry, shortestPath } from '../routing/graph';
 import { tipsRoute } from '../learning/tips';
 import { useSettings } from '../settings/settings';
-import { TipButton, TipList, useTips } from '../components/Tips';
+import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
+import { useAnswerKey, useStepState } from '../components/StepMemory';
 import { routeFromSequence, type SequenceResult } from '../routing/sequence';
 import type { RouteTask } from '../tasks/routeTasks';
 import { NameInput } from '../components/NameInput';
@@ -21,7 +22,8 @@ const REF_COLORS = ['#1c7ed6', '#7048e8', '#0ca678'];
  */
 export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = true, startStreet }: { ds: Dataset; task: RouteTask; onDone?: (score: number | null) => void; embedded?: boolean; suggestions?: boolean; startStreet?: string | null }) {
   // Startstraße des eigenen Startpunkts als Vorbelegung (nur ein Vorschlag – mit ✕ entfernbar)
-  const [seq, setSeq] = useState<string[]>(() => (startStreet ? [startStreet] : []));
+  // fortsetzbar (Tagestraining): bereits eingegebene Straßen und Tipps bleiben nach einer Unterbrechung erhalten
+  const [seq, setSeq] = useStepState<string[]>('mental.seq', () => (startStreet ? [startStreet] : []));
   const prefilled = !!startStreet && seq[0] === startStreet;
   const { settings } = useSettings();
   const keyStreets = useMemo(() => {
@@ -32,8 +34,11 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
     const endNames = new Set(ds.adj[task.target.node].map((e) => ds.edgeName(ds.edges[e])));
     return [...new Set(parts.slice(1).map((x) => x.name))].filter((n) => !endNames.has(n) && n !== startStreet);
   }, [ds, task, startStreet]);
-  const tips = useTips(settings.tipsEnabled ? tipsRoute(keyStreets) : [], task.id);
-  const [input, setInput] = useState('');
+  const tipList = useMemo(() => (settings.tipsEnabled ? tipsRoute(keyStreets) : []), [settings.tipsEnabled, keyStreets]);
+  const [tipsN, setTipsN] = useStepState('mental.tipsN', 0);
+  const [checked, setChecked] = useStepState('mental.checked', false);
+  const answerKey = useAnswerKey();
+  const [input, setInput] = useStepState('mental.input', '');
   const [result, setResult] = useState<{ seqRes: SequenceResult; fb: RouteFeedback | null; score: number | null } | null>(null);
   const [handle, setHandle] = useState<MapHandle | null>(null);
   const t0 = useRef(0);
@@ -51,7 +56,9 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
     setInput('');
   };
 
+  const tips = makeTipsCtl(tipList, tipsN, setTipsN, checked);
   const check = async () => {
+    setChecked(true);
     const seqRes = routeFromSequence(ds, seq, task.start.node, task.target.node);
     let fb: RouteFeedback | null = null;
     let score: number | null = 0;
@@ -66,7 +73,7 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
     if (score !== null) {
       const ids = seq.map((n) => ds.byStreetName.get(n)?.[0]?.id).filter((x): x is string => !!x);
       await recordAnswer({
-        id: `route:${task.id}`, kind: 'route', ref: task.id, label: `${task.start.label} → ${task.target.label}`, module: 'route', score, ms, slowMs: 300000,
+        id: `route:${task.id}`, kind: 'route', ref: task.id, label: `${task.start.label} → ${task.target.label}`, module: 'route', score, ms, slowMs: 300000, dedupeKey: answerKey('mental'),
         errorType: seqRes.breaks.length || seqRes.coverage < 0.6 ? 'zusammenhang' : fb?.turnIssues.length || fb?.onewayViolations.length ? 'route-unfahrbar' : 'umweg',
         detail: { input: 'mental', sequence: seq, coverage: seqRes.coverage, ...(startStreet ? { startStreet, startStreetKept: prefilled } : {}), ...tips.detail(raw ?? 0) }, streets: ids,
       });
@@ -75,6 +82,13 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
     }
     setResult({ seqRes, fb, score });
   };
+
+  // wiederaufgenommen nach dem Prüfen: Auswertung erneut anzeigen (ohne doppeltes Lernereignis)
+  useEffect(() => {
+    if (checked && !result) check();
+    // nur beim Start
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!handle || !result) return;

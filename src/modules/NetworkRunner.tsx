@@ -15,9 +15,10 @@ import { errorTypeFor, scoreMulti, TASK_LABEL, type NetworkTask } from '../tasks
 import { useSettings } from '../settings/settings';
 import { OrientationBar } from '../components/ui';
 import { NameInput } from '../components/NameInput';
-import { UndoBar, useDelayedCommit } from '../components/UndoBar';
+import { choiceLenClass, UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
 import { SubtaskNav, toneOfScore, useSeries, type SubStatus } from '../components/SubtaskNav';
+import { useAnswerKey, useStepState } from '../components/StepMemory';
 import { DontKnow, type GiveUp } from '../components/DontKnow';
 import { useKnownLabels } from '../map/useKnownLabels';
 
@@ -66,7 +67,8 @@ function tipsFor(ds: Dataset, task: NetworkTask, area?: AreaFilter | null): Tip[
 
 export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
   const { settings, update } = useSettings();
-  const [mode] = useState(settings.seriesFeedback);
+  const [mode] = useStepState('mode', settings.seriesFeedback);
+  const answerKey = useAnswerKey();
   const series = useSeries<Entry>(tasks.length, mode);
   const { idx, entries } = series;
   const [handle, setHandle] = useState<MapHandle | null>(null);
@@ -238,7 +240,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
     const final = tc.apply(base.score);
     const ms = e.ms ?? performance.now() - (shownAt.current[i] ?? performance.now());
     await recordAnswer({
-      id: t.key, kind: t.kind, ref: t.key, label: t.label, district: t.district, module: 'kreuzung', score: final, ms, slowMs: t.mode === 'name' ? 40000 : 20000,
+      id: t.key, kind: t.kind, ref: t.key, label: t.label, district: t.district, module: 'kreuzung', score: final, dedupeKey: answerKey(`q${i}`), ms, slowMs: t.mode === 'name' ? 40000 : 20000,
       errorType: final < 0.5 ? (giveUp ?? errorTypeFor(t.type)) : undefined,
       detail: { type: t.type, ...tc.detail(base.score), ...(giveUp ? { giveUp } : {}) },
       streets: (t.subject ?? (t.mode === 'choice' ? [t.revealStreets[0], ...t.options.filter((o) => o.correct).flatMap((o) => o.streets ?? [])] : t.revealStreets)).map((k) => ds.streets[k].id),
@@ -246,6 +248,19 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
     session.log(final, ms);
     series.patch(i, { ...e, res: { ...base, score: final, raw: base.score } });
   };
+
+  // Wiederaufnahme: eine gewählte, aber noch nicht gewertete Antwort (Unterbrechung genau dazwischen) abschließen –
+  // dank Antwortschlüssel ohne doppeltes Lernereignis
+  useEffect(() => {
+    if (mode !== 'sofort') return;
+    entries.forEach((e, i) => {
+      // Auswahl und Kartenstelle werden erst beim Übernehmen gesetzt (Namen/Mehrfachauswahl schon beim Tippen –
+      // dort bleibt die Eingabe erhalten und wird mit „Prüfen“ gewertet)
+      if (!e?.res && (e?.chosen !== undefined || e?.tap)) evaluate(i, e);
+    });
+    // nur beim Start
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /** Antwort übernehmen: sofort werten (Modus „sofort“) oder nur merken (Modus „ende“) */
   const commit = (i: number, p: Partial<Entry>) => {
@@ -333,7 +348,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
       </MapView>
       {!locked && task.mode === 'tap' && <UndoBar ctl={pendingCtl} />}
       {task.mode === 'choice' && !locked && (
-        <div className="choices" role="group" aria-label="Antwortmöglichkeiten">
+        <div className={`choices ${choiceLenClass(task.options.map((o) => o.label))}`} role="group" aria-label="Antwortmöglichkeiten">
           <UndoBar ctl={pendingCtl} inline />
           {task.options.map((o, i) => (
             <button key={o.label} type="button" className={`btn choice ${showChoiceSel === i ? (mode === 'ende' ? 'selected' : 'pending') : ''} ${removed.has(i) ? 'removed' : ''}`} disabled={removed.has(i)} aria-pressed={mode === 'ende' ? entry.chosen === i : undefined} onClick={() => chooseOption(i)}>
@@ -344,7 +359,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
         </div>
       )}
       {task.mode === 'multi' && !locked && (
-        <div className="choices multi" role="group" aria-label="Mehrfachauswahl">
+        <div className={`choices multi ${choiceLenClass(task.options.map((o) => o.label))}`} role="group" aria-label="Mehrfachauswahl">
           {task.options.map((o, i) => (
             <button
               key={o.label}

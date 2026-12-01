@@ -16,6 +16,7 @@ export interface Settings {
   streak: boolean; // Trainingsserie anzeigen
   areaKey: string; // zuletzt gewähltes Trainingsgebiet
   imagery: boolean; // Luftbild in Simulation/Kreuzungsaufgaben bevorzugen
+  imageryRoads: boolean; // Straßennetz als Linien über dem Luftbild
   photoSource: 'auto' | 'mapillary' | 'panoramax' | 'none';
   startPointId: string; // '' = zufälliger Start
   dailyFromStart: boolean; // Routen im Tagestraining ab eigenem Startpunkt
@@ -41,6 +42,7 @@ export const DEFAULT_SETTINGS: Settings = {
   streak: true,
   areaKey: '',
   imagery: true,
+  imageryRoads: true,
   photoSource: 'auto',
   startPointId: '',
   dailyFromStart: false,

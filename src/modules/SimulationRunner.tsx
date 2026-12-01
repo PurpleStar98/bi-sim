@@ -17,7 +17,7 @@ import { correctionMap, imageKey, type ImageCorrection } from '../learning/corre
 import { useSettings } from '../settings/settings';
 import { generateRouteTask, headingOnEdge, pickSimStart, type RouteTask, type SimStart } from '../tasks/routeTasks';
 import { OrientationBar } from '../components/ui';
-import { DelayedChoices, UndoBar, useDelayedCommit } from '../components/UndoBar';
+import { choiceLenClass, DelayedChoices, UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
 import { SubtaskNav, toneOfScore, useSeries, type SubStatus } from '../components/SubtaskNav';
 import { ImageCorrectionPanel } from '../components/ImageCorrection';
@@ -508,7 +508,7 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
       </MapView>
       {!locked && sub !== 'locate' &&
         (deferred ? (
-          <div className="choices" role="group" aria-label="Antwortmöglichkeiten">
+          <div className={`choices ${choiceLenClass(options)}`} role="group" aria-label="Antwortmöglichkeiten">
             {options.map((o, i) => (
               <button key={o} type="button" className={`btn choice ${entry.choice === o ? 'selected' : ''} ${removed.has(i) ? 'removed' : ''}`} disabled={removed.has(i)} aria-pressed={entry.choice === o} onClick={() => answerSub({ choice: o })}>
                 {o}

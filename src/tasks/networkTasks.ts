@@ -7,8 +7,9 @@ import type { Dataset, Intersection, Street } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
 import { haversine, sliceLine, type LngLat } from '../geo/geo';
 import { shuffle } from '../learning/quiz';
+import { CLOSENESS, confusableNeighbors, relationText, type Neighbor } from './neighborhood';
 
-export type TaskType = 'kreuzung-benennen' | 'kreuzung-namen' | 'kreuzung-finden' | 'kreuzt' | 'richtung' | 'lage' | 'parallel' | 'verbindet' | 'nahe' | 'zwischen' | 'verbindung' | 'hinaus' | 'umfeld' | 'bereich' | 'achse';
+export type TaskType = 'kreuzung-benennen' | 'kreuzung-namen' | 'kreuzung-finden' | 'kreuzt' | 'richtung' | 'lage' | 'parallel' | 'verbindet' | 'nahe' | 'zwischen' | 'verbindung' | 'hinaus' | 'umfeld' | 'bereich' | 'achse' | 'nachbar';
 
 export const TASK_LABEL: Record<TaskType, string> = {
   'kreuzung-benennen': 'Kreuzung im Luftbild benennen',
@@ -26,6 +27,7 @@ export const TASK_LABEL: Record<TaskType, string> = {
   umfeld: 'Umfeld einer Kreuzung (Mehrfachauswahl)',
   bereich: 'Straßen eines Bezirks (Mehrfachauswahl)',
   achse: 'Hauptachsen Richtung Bezirk',
+  nachbar: 'Nachbarstraßen unterscheiden',
 };
 
 export interface Option {
@@ -74,6 +76,7 @@ export type NetworkTask = ChoiceTask | TapTask | NameTask | MultiTask;
 export function errorTypeFor(t: TaskType): string {
   if (t.startsWith('kreuzung')) return 'kreuzung-nicht-erkannt';
   if (t === 'richtung') return 'richtung-falsch';
+  if (t === 'nachbar') return 'nachbarstrasse';
   return 'zusammenhang';
 }
 
@@ -387,6 +390,37 @@ export class TaskFactory {
     };
   }
 
+  /**
+   * Welche Straße ist hier markiert? Antwortoptionen sind die am leichtesten verwechselbaren Nachbarn
+   * (Geometrieabstand, Parallelverlauf, ähnliche Größe – siehe neighborhood.ts), alle im Gebiet.
+   */
+  nachbar(s: Street, opts: { within?: Street[]; radius?: number } = {}): ChoiceTask | null {
+    if (!this.inScope(s)) return null;
+    const radius = opts.radius ?? CLOSENESS.mittel.radius;
+    let neigh = confusableNeighbors(this.ds, s, radius, this.inScope);
+    if (opts.within) {
+      const set = new Set(opts.within.map((x) => x.idx));
+      neigh = neigh.filter((n) => set.has(n.street.idx));
+    }
+    const names = new Set([s.name]);
+    const picked: Neighbor[] = [];
+    for (const n of neigh) {
+      if (names.has(n.street.name)) continue;
+      names.add(n.street.name);
+      picked.push(n);
+      if (picked.length === 3) break;
+    }
+    if (picked.length < 3) return null;
+    const options = shuffle([{ label: s.name, correct: true, streets: [s.idx] }, ...picked.map((n) => ({ label: n.street.name, correct: false, streets: [n.street.idx] }))], this.rng);
+    return {
+      mode: 'choice', key: `relation:nachbar:${s.id}`, kind: 'relation', type: 'nachbar',
+      question: 'Welche Straße ist hier markiert?', hint: 'Alle Antworten sind Straßen ganz in der Nähe.',
+      focusStreets: [s.idx], revealStreets: [s.idx, ...picked.map((n) => n.street.idx)], options,
+      explain: `Markiert war ${this.ds.streetLabel(s)}. ${picked.map((n) => `${n.street.name}: ${relationText(n)}`).join(' · ')}.`,
+      label: `Nachbarstraßen: ${s.name}`, district: s.d[0]?.n, subject: [s.idx],
+    };
+  }
+
   /** Du fährst auf X von A nach B – welche Straße kreuzt du dazwischen? */
   zwischen(x: Street): ChoiceTask | null {
     const ds = this.ds;
@@ -573,6 +607,7 @@ export class TaskFactory {
         case 'bereich': r = s.d[0] ? this.bereich(null, s.d[0].n) : null; break;
         case 'achse': r = s.rank <= 3 ? this.achse(null, s) : null; break;
         case 'verbindet': r = s.d.length >= 2 ? this.verbindet(null, s) : null; break;
+        case 'nachbar': r = this.nachbar(s); break;
       }
       if (r) return { ...r, subject: r.subject ?? [s.idx] };
     }
@@ -651,6 +686,7 @@ export class TaskFactory {
       if (a === 'lage') return this.lage(s, key.split(':').pop());
       if (a === 'parallel') return this.parallel(s);
       if (a === 'nahe') return this.nahe(s);
+      if (a === 'nachbar') return this.nachbar(s);
       if (a === 'zwischen') return this.zwischen(s);
       if (a === 'verbindung') return this.verbindung(s);
     }

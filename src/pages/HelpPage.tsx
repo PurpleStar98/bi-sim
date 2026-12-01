@@ -8,7 +8,8 @@ export function HelpPage() {
     <Page title="Hilfe & Daten">
       <Card title="Kurzanleitung">
         <ol>
-          <li><strong>Tagestraining</strong> (Startseite): adaptiver Mix aus Wiederholungen, Schwächen, neuen Straßen, Zusammenhängen, Route/Simulation – jeder Schritt mit Begründung.</li>
+          <li><strong>Tagestraining</strong> (Startseite): adaptiver Mix aus Wiederholungen, Schwächen, neuen Straßen, Zusammenhängen, Route/Simulation – jeder Schritt mit Begründung. Unterbrechen jederzeit möglich: andere Menüpunkte, Neuladen oder geschlossener Tab kosten keinen Fortschritt („Tagestraining fortsetzen“); bereits gewertete Antworten zählen nie doppelt.</li>
+          <li><strong>Nachbarstraßen</strong> (Training → Lernen): dicht beieinanderliegende, leicht verwechselbare Straßen eines kleinen Bereichs – erst finden, dann unter ihren Nachbarn erkennen. Bereich automatisch oder per Tipp auf die Karte, Nähe einstellbar.</li>
           <li><strong>Karte</strong> (Ortskenntnis): Heatmap deines Wissens je Straße; Straße antippen für Details und gezieltes Training. Grau = untrainiert, gestrichelt = wenige Daten.</li>
           <li><strong>Straßenquiz</strong>: Straßenname lesen, auf der unbeschrifteten Karte antippen. Zoomen/Verschieben ist erlaubt.</li>
           <li><strong>Route</strong>: Start (grün) und Ziel (rot) verbinden. Beim Zeichnen schaltet der Knopf unten zwischen „Zeichnen“ und „Karte bewegen“ um.</li>
@@ -16,6 +17,7 @@ export function HelpPage() {
           <li><strong>Trainingsgebiete</strong>: Bezirke kombinieren oder einen eigenen Umriss ziehen; das gewählte Gebiet gilt verbindlich für alle Trainings, Antwortoptionen, Statistiken und die Prognose. Eine Straße gehört dazu, wenn mind. ein Viertel ihrer Länge im Gebiet liegt.</li>
           <li><strong>Kreuzungen</strong> und <strong>Stadtbezirke</strong>: gezieltes Training des Straßennetzes.</li>
           <li>Kartenausrichtung unten links: „N oben“, „Richtung oben“ oder „Drehen“ (zwei Finger). Der Kompass oben rechts stellt Norden wieder her.</li>
+          <li><strong>Luftbild mit Straßen</strong>: das Straßennetz liegt als feine Linien über dem Luftbild (ohne Namen); abschaltbar in den Einstellungen.</li>
           <li><strong>Antworten und Karte</strong>: Antworten und Rückmeldungen stehen unter der Karte (Querformat/PC: daneben) und verdecken sie nie. <strong>Karte maximieren</strong>: Schaltfläche mit den vier Ecken unter dem Zoom – die Antworten bleiben unten erreichbar und lassen sich mit „Antworten ▾“ einklappen (Zurück-Taste/Esc verkleinert). Aufgabe und Eingaben bleiben erhalten.</li>
           <li><strong>Tipps</strong> (💡): gestufte Hilfen je Aufgabe, jeder Tipp kostet 10–25 % (höchstens 50 %). Mit Tipp gelöst zählt nicht als „gefestigt“.</li>
           <li><strong>Zurückblättern</strong>: ‹ 1 2 3 › über der Frage. Bei „Auswertung am Ende“ (Start-Einstellungen) bleiben Antworten bis zur Auswertung änderbar.</li>

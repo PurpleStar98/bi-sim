@@ -1,5 +1,6 @@
 import { HashRouter, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
+import { KeepAlive } from './components/KeepAlive';
 import { SettingsProvider } from './settings/settings';
 import { Dashboard } from './pages/Dashboard';
 import { QuizPage } from './pages/QuizPage';
@@ -17,6 +18,7 @@ import { TrainingHub } from './pages/TrainingHub';
 import { FocusPage } from './pages/FocusPage';
 import { StartPointsPage } from './pages/StartPointsPage';
 import { ImagesPage } from './pages/ImagesPage';
+import { NeighborhoodPage } from './pages/NeighborhoodPage';
 
 export default function App() {
   return (
@@ -26,11 +28,13 @@ export default function App() {
         <Layout>
           <Routes>
             <Route path="/" element={<Dashboard />} />
-            <Route path="/training" element={<DailyPage />} />
+            {/* Tagestraining: siehe KeepAlive unten (bleibt beim Navigieren erhalten) */}
+            <Route path="/training" element={null} />
             <Route path="/trainieren" element={<TrainingHub />} />
             <Route path="/uebersicht" element={<HeatmapPage />} />
             <Route path="/fokus" element={<FocusPage />} />
             <Route path="/quiz" element={<QuizPage />} />
+            <Route path="/nachbarstrassen" element={null} />
             <Route path="/route" element={<RoutePage />} />
             <Route path="/simulation" element={<SimulationPage />} />
             <Route path="/kreuzung" element={<KreuzungPage />} />
@@ -45,6 +49,12 @@ export default function App() {
             <Route path="/hilfe" element={<HelpPage />} />
             <Route path="*" element={<Dashboard />} />
           </Routes>
+          <KeepAlive path="/training">
+            <DailyPage />
+          </KeepAlive>
+          <KeepAlive path="/nachbarstrassen">
+            <NeighborhoodPage />
+          </KeepAlive>
         </Layout>
       </HashRouter>
     </SettingsProvider>

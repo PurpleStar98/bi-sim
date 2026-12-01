@@ -635,3 +635,88 @@ body.map-maximized.max-dock-hidden .trainer > .action-bar { display: none; }
 @media (min-width: 700px) { .stat-grid.compact { grid-template-columns: repeat(4, 1fr); } }
 .compact-form { padding: 10px 14px; }
 .compact-form .field { margin-bottom: 4px; }
+
+
+/* ==========================================================================
+   v0.6: fortsetzbares Tagestraining
+   ========================================================================== */
+.keep-alive { display: contents; }
+.keep-alive[hidden] { display: none !important; }
+.nav-icon { position: relative; }
+.nav-badge { position: absolute; top: 1px; right: 10px; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px var(--surface); }
+.side-link .nav-badge { right: -2px; top: -2px; }
+/* Kopfzeile des Tagestrainings: eine kompakte Zeile, Begründung auf Wunsch */
+.daily-head { padding: 4px 10px; gap: 8px; min-height: 34px; }
+.daily-head > .daily-title { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.daily-head .link-btn { white-space: nowrap; }
+.daily-head > .pill { white-space: nowrap; flex: none; }
+@media (max-width: 420px) { .daily-head .step-word { display: none; } .daily-head { gap: 6px; } }
+.daily-reason { font-size: 0.84rem; }
+
+/* ==========================================================================
+   v0.6: Antworten immer vollständig sichtbar (Multiple Choice)
+   Ursache bisher: feste Anteile (Karte mind. 34 %, Antworten max. 45 %) plus Kopfzeilen des Tagestrainings
+   überstiegen auf kleinen Displays die Höhe → Antworten unter der Navigationsleiste bzw. in der Seitenleiste
+   abgeschnitten. Jetzt: Antworten bekommen ihre volle Höhe, die Karte den Rest (mind. 120 px), die Aufgabenleiste
+   scrollt notfalls in sich. Nichts ragt mehr aus dem Trainingsbereich heraus.
+   ========================================================================== */
+.trainer:has(> .map-wrap) { overflow: hidden; }
+.trainer > .map-wrap { min-height: 120px; }
+.trainer:has(> .map-wrap) > .task-bar { flex: 0 1 auto; min-height: 56px; max-height: 42%; overflow-y: auto; }
+.trainer > .choices,
+.trainer > .sheet,
+.trainer > .action-bar,
+.trainer > .undo-bar:not(.inline) { flex: 0 0 auto; max-height: calc(100% - 190px); }
+.trainer > .choices.multi { max-height: calc(100% - 190px); }
+/* kompakte, gut lesbare Antwortfelder: zwei Spalten, lange Straßennamen brechen um */
+.trainer > .choices:not(.compass-grid) .choice { min-height: 44px; padding: 5px 8px; line-height: 1.15; hyphens: auto; overflow-wrap: anywhere; }
+@media (max-width: 360px) {
+  .trainer > .choices:not(.compass-grid) { grid-template-columns: 1fr 1fr; }
+  .trainer > .choices:not(.compass-grid) .choice { font-size: 0.92rem; }
+}
+@media (max-width: 300px) {
+  .trainer > .choices:not(.compass-grid) { grid-template-columns: 1fr; }
+}
+/* Handy quer: Navigationsleiste schmaler (nur Symbole), mehr Höhe für Karte und Antworten */
+@media (orientation: landscape) and (max-height: 560px) and (max-width: 1100px) {
+  :root { --nav-h: 44px; }
+  .bottom-link > span:not(.nav-icon) { display: none; }
+  .bottom-link .nav-icon { height: 26px; }
+}
+/* Seitenleiste (PC/quer): Frage, Antworten und Rückmeldung stehen untereinander in voller Höhe; reicht der Platz
+   nicht, scrollt die Seitenleiste als Ganzes – die Karte bleibt dabei stehen (sticky, Höhe = sichtbarer Bereich,
+   gesetzt von MapView als --trainer-h). So wird nie eine Antwort abgeschnitten oder die Frage zusammengedrückt. */
+@media (min-width: 900px), (orientation: landscape) and (max-height: 560px) {
+  .trainer:has(> .map-wrap) { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  .trainer:has(> .map-wrap) > .map-wrap:not(.maxed) { position: sticky; top: 0; align-self: start; height: var(--trainer-h, 100%); }
+  .trainer:has(> .map-wrap) > .task-bar { max-height: none; min-height: 0; overflow: visible; }
+  .trainer:has(> .map-wrap) > .choices,
+  .trainer:has(> .map-wrap) > .sheet,
+  .trainer:has(> .map-wrap) > .action-bar,
+  .trainer:has(> .map-wrap) > .undo-bar:not(.inline),
+  .trainer:has(> .map-wrap) > .choices.multi { max-height: none; overflow: visible; }
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .trainer:has(> .map-wrap) > .choices:not(.compass-grid) .choice { min-height: 40px; padding: 4px 8px; }
+  .trainer:has(> .map-wrap) .task-meta .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+}
+/* lange Antworttexte (z. B. „A / B / C“): einspaltig statt eng umbrochen */
+.trainer > .choices.xlong:not(.compass-grid) { grid-template-columns: 1fr; }
+.trainer > .choices.long .choice, .trainer > .choices.xlong .choice { hyphens: manual; overflow-wrap: break-word; }
+@media (orientation: landscape) and (max-height: 560px) {
+  .trainer:has(> .map-wrap) > .choices.long:not(.compass-grid) { grid-template-columns: 1fr; }
+  /* Aufgabenleiste kompakt: Serien-Navigation (nur Pfeile) in der Kopfzeile, die Frage direkt darunter */
+  .trainer > .task-bar { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 6px; row-gap: 2px; }
+  .trainer > .task-bar > * { flex: 1 1 100%; min-width: 0; }
+  .trainer > .task-bar > .task-meta { flex: 1 1 0; }
+  .trainer > .task-bar > .subtask-nav { flex: 0 0 auto; }
+  .trainer > .task-bar .sub-dots { display: none; }
+}
+/* Aufgabentyp in der Kopfzeile einzeilig (die Frage selbst steht darunter vollständig) */
+.trainer > .task-bar > .task-meta { min-width: 0; }
+.trainer > .task-bar > .task-meta > .muted { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 360px) { .daily-head > .daily-title { display: none; } }
+
+/* Nachbarstraßen */
+.nb-preview .nb-map { height: min(46vh, 380px); margin: 6px 0 8px; border-radius: 10px; overflow: hidden; }
+.btn.selected { border-color: var(--accent); background: var(--accent-soft); }

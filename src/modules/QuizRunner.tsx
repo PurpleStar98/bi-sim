@@ -14,6 +14,7 @@ import { Countdown, OrientationBar } from '../components/ui';
 import { UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
 import { SubtaskNav, toneOfScore, useSeries, type SubStatus } from '../components/SubtaskNav';
+import { useAnswerKey, useStepState } from '../components/StepMemory';
 import { useSettings } from '../settings/settings';
 import { useKnownLabels } from '../map/useKnownLabels';
 
@@ -24,6 +25,8 @@ interface Props {
   timeLimit?: number;
   onDone: (s: RunSummary) => void;
   embedded?: boolean;
+  /** zusätzlich nicht beschriftete Straßen (z. B. die verwechselbaren Nachbarn) */
+  hideLabels?: number[];
 }
 
 type Result = StreetAnswer & { tap: LngLat; timeout?: boolean; final: number; raw: number; item?: LearnItem };
@@ -41,9 +44,10 @@ interface Entry {
  * Auswertung änderbar; jede Straße wird genau einmal gewertet (beim Auswerten), Zurückblättern erzeugt keine
  * neuen Lernereignisse.
  */
-export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded }: Props) {
+export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded, hideLabels }: Props) {
   const { settings, update } = useSettings();
-  const [mode] = useState(settings.seriesFeedback);
+  const [mode] = useStepState('mode', settings.seriesFeedback);
+  const answerKey = useAnswerKey();
   const series = useSeries<Entry>(streets.length, mode);
   const { idx, entries } = series;
   const [handle, setHandle] = useState<MapHandle | null>(null);
@@ -55,7 +59,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded 
   const undo = useDelayedCommit();
   const done = useRef(false);
   const evaluating = useRef(new Set<number>());
-  const labels = useKnownLabels(ds, street ? new Set((ds.byStreetName.get(street.name) ?? []).map((s) => s.idx)) : undefined);
+  const labels = useKnownLabels(ds, street ? new Set([...(ds.byStreetName.get(street.name) ?? []).map((s) => s.idx), ...(hideLabels ?? [])]) : undefined);
   const known = useMemo(() => new Set(labels ?? []), [labels]);
   const tipList = useMemo(() => (street && settings.tipsEnabled ? tipsFindStreet(ds, street, { areaDistricts: area?.districts, known, area }) : []), [ds, street, area, known, settings.tipsEnabled]);
   const locked = !!entry.res || series.evaluated;
@@ -121,7 +125,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded 
     const final = t.apply(base.score);
     const item = await recordAnswer({
       id: streetItemId(s.id), kind: 'street', ref: s.id, label: ds.streetLabel(s), district: ds.primaryDistrict(s) ?? undefined,
-      module: 'quiz', score: final, ms, slowMs: 20000, errorType: base.errorType, detail: { dist: Number.isFinite(base.dist) ? Math.round(base.dist) : null, ...t.detail(base.score) },
+      module: 'quiz', score: final, dedupeKey: answerKey(`q${i}`), ms, slowMs: 20000, errorType: base.errorType, detail: { dist: Number.isFinite(base.dist) ? Math.round(base.dist) : null, ...t.detail(base.score) },
     });
     session.log(final, ms);
     series.patch(i, { res: { ...base, final, raw: base.score, item } });

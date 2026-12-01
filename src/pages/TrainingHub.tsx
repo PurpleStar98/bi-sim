@@ -3,6 +3,7 @@ import { Page } from '../components/Layout';
 import { Icon } from '../components/Icon';
 import { useDataset } from '../data/useDataset';
 import { useArea } from '../components/AreaSelect';
+import { useDailyStatus } from '../learning/sessionStore';
 
 interface Entry {
   to: string;
@@ -18,6 +19,7 @@ const GROUPS: { title: string; entries: Entry[] }[] = [
       { to: '/training', title: 'Tagestraining', text: 'Empfohlen: Wiederholungen, Schwächen und Neues im passenden Mix – mit Begründung je Schritt.', icon: 'train', primary: true },
       { to: '/quiz', title: 'Straßenquiz', text: 'Straßenname → auf der unbeschrifteten Karte finden.', icon: 'quiz' },
       { to: '/kreuzung', title: 'Kreuzungen & Netz', text: 'Kreuzungen benennen, Querstraßen, Nähe, Verbindungen.', icon: 'cross' },
+      { to: '/nachbarstrassen', title: 'Nachbarstraßen', text: 'Räumlich konzentriert: dicht beieinanderliegende, leicht verwechselbare Straßen eines kleinen Bereichs unterscheiden.', icon: 'neighbors' },
     ],
   },
   {
@@ -41,6 +43,7 @@ const GROUPS: { title: string; entries: Entry[] }[] = [
 export function TrainingHub() {
   const { ds } = useDataset();
   const { area } = useArea(ds);
+  const daily = useDailyStatus();
   return (
     <Page title="Training">
       <p className="area-line small" data-testid="hub-area">
@@ -52,13 +55,13 @@ export function TrainingHub() {
           <h2 className="hub-title">{g.title}</h2>
           <div className="hub-grid">
             {g.entries.map((e) => (
-              <Link key={e.to} to={e.to} className={`card hub-card ${e.primary ? 'primary' : ''}`}>
+              <Link key={e.to} to={e.to} className={`card hub-card ${e.primary ? 'primary' : ''}`} data-testid={`hub-${e.to.slice(1)}`}>
                 <span className="hub-icon" aria-hidden="true">
                   <Icon name={e.icon} size={22} />
                 </span>
                 <span>
-                  <strong>{e.title}</strong>
-                  <span className="muted small hub-text">{e.text}</span>
+                  <strong>{e.to === '/training' && daily ? `Tagestraining fortsetzen (${daily.step}/${daily.total})` : e.title}</strong>
+                  <span className="muted small hub-text">{e.to === '/training' && daily ? 'Läuft – dein Fortschritt ist gespeichert.' : e.text}</span>
                 </span>
               </Link>
             ))}

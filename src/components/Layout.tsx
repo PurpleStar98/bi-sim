@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { Icon } from './Icon';
+import { useDailyStatus } from '../learning/sessionStore';
 
 const MAIN = [
   { to: '/', label: 'Start', icon: 'home' },
@@ -11,6 +12,7 @@ const MAIN = [
 const MORE = [
   { to: '/quiz', label: 'Straßenquiz', icon: 'quiz' },
   { to: '/kreuzung', label: 'Kreuzungen & Netz', icon: 'cross' },
+  { to: '/nachbarstrassen', label: 'Nachbarstraßen', icon: 'neighbors' },
   { to: '/route', label: 'Routen', icon: 'route' },
   { to: '/gebiete', label: 'Trainingsgebiete', icon: 'area' },
   { to: '/startpunkte', label: 'Startpunkte', icon: 'flag' },
@@ -24,6 +26,8 @@ export function Layout({ children }: { children: ReactNode }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const loc = useLocation();
   const moreActive = MORE.some((m) => loc.pathname.startsWith(m.to));
+  // laufendes Tagestraining: Punkt am Menüpunkt „Training“ (dort: „Tagestraining fortsetzen“)
+  const daily = useDailyStatus();
   return (
     <div className="app">
       <aside className="sidebar" aria-label="Hauptnavigation">
@@ -35,6 +39,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <NavLink key={n.to} to={n.to} end={n.to === '/'} className="side-link">
               <span className="nav-icon">
                 <Icon name={n.icon} size={20} />
+                {n.to === '/trainieren' && daily && <span className="nav-badge" aria-hidden="true" />}
               </span>
               {n.label}
             </NavLink>
@@ -45,9 +50,10 @@ export function Layout({ children }: { children: ReactNode }) {
       <main className="content">{children}</main>
       <nav className="bottom-nav" aria-label="Hauptnavigation">
         {MAIN.map((n) => (
-          <NavLink key={n.to} to={n.to} end={n.to === '/'} className="bottom-link" onClick={() => setMoreOpen(false)}>
+          <NavLink key={n.to} to={n.to} end={n.to === '/'} className={({ isActive }) => `bottom-link ${isActive || (n.to === '/trainieren' && loc.pathname === '/training') ? 'active' : ''}`} onClick={() => setMoreOpen(false)}>
             <span className="nav-icon">
               <Icon name={n.icon} />
+              {n.to === '/trainieren' && daily && <span className="nav-badge" aria-hidden="true" data-testid="nav-daily-badge" />}
             </span>
             <span>{n.label}</span>
           </NavLink>

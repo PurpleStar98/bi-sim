@@ -14,6 +14,7 @@ import { HeatPreview } from '../components/HeatPreview';
 import { StreetOfDay } from '../components/StreetOfDay';
 import { ForecastCard } from '../components/ForecastCard';
 import { BackupStatus } from '../components/BackupStatus';
+import { useDailyStatus } from '../learning/sessionStore';
 
 /**
  * Startseite: oben die eine Hauptaktion (Tagestraining), darunter Sicherungsstatus, Prognose und Lernstand –
@@ -24,6 +25,7 @@ export function Dashboard() {
   const { key: areaKey, area, setKey: setAreaKey, ready } = useArea(ds);
   const [raw, setRaw] = useState<{ items: LearnItem[]; attempts: Attempt[]; sessions: Session[] } | null>(null);
   const [rev, setRev] = useState(0);
+  const daily = useDailyStatus();
   // bei neuen Antworten (z. B. in einem anderen Tab) neu berechnen
   useEffect(() => {
     let t: ReturnType<typeof setTimeout> | null = null;
@@ -64,10 +66,16 @@ export function Dashboard() {
         <div className="hero-row">
           <div>
             <h2>Tagestraining</h2>
-            <p className="muted small">{ov.dueToday > 0 ? `${ov.dueToday} ${ov.dueToday === 1 ? 'Wiederholung' : 'Wiederholungen'} fällig · ca. 10–15 Minuten` : 'Ca. 10–15 Minuten, angepasst an deinen Lernstand'}</p>
+            <p className="muted small" data-testid="daily-state">
+              {daily
+                ? `Läuft – Schritt ${daily.step} von ${daily.total}. Dein Fortschritt ist gespeichert.`
+                : ov.dueToday > 0
+                  ? `${ov.dueToday} ${ov.dueToday === 1 ? 'Wiederholung' : 'Wiederholungen'} fällig · ca. 10–15 Minuten`
+                  : 'Ca. 10–15 Minuten, angepasst an deinen Lernstand'}
+            </p>
           </div>
           <Link to="/training" className="btn primary big" data-testid="start-daily">
-            Starten
+            {daily ? 'Fortsetzen' : 'Starten'}
           </Link>
         </div>
         <div className="hero-area">

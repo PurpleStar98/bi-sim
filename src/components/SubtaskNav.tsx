@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useStepState } from './StepMemory';
 
 export type SubStatus = 'open' | 'answered' | 'ok' | 'warn' | 'bad';
 export type SeriesMode = 'sofort' | 'ende';
@@ -11,10 +11,11 @@ export type SeriesMode = 'sofort' | 'ende';
  *  - Modus „ende“: Antworten bis zur Auswertung der Serie änderbar; gewertet wird einmal am Ende
  */
 export function useSeries<E extends object>(n: number, mode: SeriesMode) {
-  const [idx, setIdx] = useState(0);
-  const [frontier, setFrontier] = useState(0);
-  const [entries, setEntries] = useState<E[]>(() => Array.from({ length: n }, () => ({}) as E));
-  const [evaluated, setEvaluated] = useState(false);
+  // in einer fortsetzbaren Sitzung (Tagestraining) wird der ganze Serienstand mitgespeichert
+  const [idx, setIdx] = useStepState('series.idx', 0);
+  const [frontier, setFrontier] = useStepState('series.frontier', 0);
+  const [entries, setEntries] = useStepState<E[]>('series.entries', () => Array.from({ length: n }, () => ({}) as E));
+  const [evaluated, setEvaluated] = useStepState('series.evaluated', false);
   const patch = (i: number, p: Partial<E>) =>
     setEntries((cur) => {
       const next = cur.slice();

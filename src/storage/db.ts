@@ -33,7 +33,8 @@ export interface Session {
 
 // ------------------------------------------------------------ Änderungsmeldung (für die automatische Sicherung)
 /** Gerätebezogene Schlüssel: nicht Teil des Lernstands, nicht im Backup, lösen keine Sicherung aus */
-export const DEVICE_KV_KEYS = new Set(['backupHandle', 'backupState', 'lastBackup', 'backupDismissed']);
+// 'dailySession': laufendes Tagestraining (Zwischenstand) – gerätebezogen, kein Teil der Sicherung
+export const DEVICE_KV_KEYS = new Set(['backupHandle', 'backupState', 'lastBackup', 'backupDismissed', 'dailySession']);
 type WriteListener = (what: string) => void;
 const writeListeners = new Set<WriteListener>();
 /** Benachrichtigung bei jeder Änderung des Lernstands (Antworten, Lernobjekte, Einstellungen …) */
@@ -109,6 +110,10 @@ export async function putAttempt(a: Attempt) {
 export const isVoid = (a: Attempt) => (a.detail as { void?: boolean } | undefined)?.void === true;
 export async function attemptsSince(ts: number): Promise<Attempt[]> {
   return ((await (await db()).getAllFromIndex('attempts', 'ts', IDBKeyRange.lowerBound(ts))) as Attempt[]).filter((a) => !isVoid(a));
+}
+/** Lernereignisse eines Lernobjekts (über den Index, schnell) */
+export async function attemptsForItem(itemId: string): Promise<Attempt[]> {
+  return (await db()).getAllFromIndex('attempts', 'itemId', itemId) as Promise<Attempt[]>;
 }
 /** Alle gültigen Lernereignisse (für Statistik, Kenntnismodell, Planung) */
 export async function allAttempts(): Promise<Attempt[]> {

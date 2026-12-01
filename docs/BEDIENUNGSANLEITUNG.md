@@ -9,11 +9,26 @@
 
 Die Startseite zeigt außerdem den **Sicherungsstatus** (siehe „Datensicherung“) und die **Lernprognose** für dein Trainingsgebiet.
 
+**Unterbrechen ist jederzeit möglich:** Tippst du versehentlich auf einen anderen Menüpunkt, bleibt das Tagestraining unverändert im Hintergrund – am Menüpunkt „Training“ erscheint ein Punkt, und dort bzw. auf der Startseite steht **„Tagestraining fortsetzen“**. Auch nach dem Neuladen, einem geschlossenen Tab oder wenn das Handy die App beendet, geht es an derselben Stelle weiter (Schritt, Aufgabe, bereits gegebene und noch nicht gewertete Antworten, eingetippte Straßennamen). Bereits gewertete Antworten werden dabei nie ein zweites Mal gezählt.
+* Oben: „Warum?“ zeigt die Begründung des Schritts, „Überspringen“ den nächsten Schritt, „Beenden“ schließt das Training ab (Antworten bleiben gespeichert).
+* Ein heute **abgeschlossenes** Tagestraining wird beim erneuten Öffnen nicht noch einmal gestartet – du siehst die Zusammenfassung und kannst mit „Weiteres Training“ bewusst eine neue Runde beginnen.
+* Ein länger als 18 Stunden unterbrochenes Training wird beim nächsten Öffnen durch ein neues ersetzt (die Antworten daraus bleiben natürlich gespeichert).
+
+## Nachbarstraßen (Training → Lernen)
+
+Trainiert gezielt Straßen, die man leicht verwechselt, weil sie direkt nebeneinander liegen oder parallel verlaufen.
+* Der Bereich wird **automatisch** im Trainingsgebiet gewählt – bevorzugt dort, wo Straßen noch unsicher sind. „Anderer Bereich“ würfelt neu, **„Auf der Karte wählen“** + Tipp auf die Karte nimmt die Straße an dieser Stelle als Ausgangspunkt.
+* **Wie nah beieinander?** „Direkt nebeneinander“ (≤ ca. 120 m), „Im selben Viertel“ (≤ ca. 250 m), „Im Stadtteil“ (≤ ca. 500 m). Gemessen wird der kürzeste Abstand zwischen den Straßenverläufen, nicht zwischen Mittelpunkten.
+* Ablauf: **1. Lage unterscheiden** – jede Straße auf der (unbeschrifteten) Karte des Bereichs antippen. **2. Markierte Straße erkennen** – eine Straße ist markiert, zur Auswahl stehen ihre engsten Nachbarn.
+* Die Antworten fließen wie gewohnt in Lernstand, Ortskenntnis-Karte und Wiederholungen ein; Verwechslungen mit Nachbarstraßen werden im Tagestraining künftig mit genau dieser Übungsform wiederholt.
+
 ## Antworten und Karte
 
 * Antwortmöglichkeiten, Eingaben und Rückmeldungen stehen **unter der Karte** (Smartphone hochkant) bzw. **rechts daneben** (Querformat, Tablet, PC) – sie verdecken die Karte nie. Lange Listen scrollen in ihrem eigenen Bereich, die Karte behält ihre Größe.
 * **Karte maximieren** (Symbol mit vier Ecken unter dem Zoom): Die Karte füllt den Bildschirm, die Antworten bleiben als Leiste unten (PC: rechts) erreichbar. Mit **„Antworten ▾“** blendest du sie aus, um die ganze Karte zu sehen, mit „Antworten ▴“ wieder ein. Zurück-Taste, Esc oder das Verkleinern-Symbol beenden die Maximierung; Aufgabe und Eingaben bleiben erhalten.
 * Bei mehreren Tipps ist nur der neueste ausgeschrieben; „+N frühere Tipps“ blendet die übrigen ein.
+* Alle Antwortmöglichkeiten sind immer vollständig zu sehen. Lange Antworten (z. B. mehrere Straßennamen) stehen untereinander. Im Querformat steht alles in der rechten Spalte; reicht der Platz einmal nicht (z. B. nach einem Tipp), lässt sich die Spalte verschieben – die Karte bleibt stehen.
+* **Luftbild mit Straßen:** Im Luftbild ist das Straßennetz als feine Linien eingezeichnet (Hauptstraßen gelb, übrige weiß, Wege grau; ohne Namen, in der Stadtübersicht nur Hauptstraßen). Abschaltbar unter Einstellungen → „Straßen über dem Luftbild einzeichnen“.
 
 ## Datensicherung
 

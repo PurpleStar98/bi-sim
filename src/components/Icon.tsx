@@ -9,6 +9,7 @@ const PATHS: Record<string, string> = {
   cross: 'M12 3v18M3 12h18M12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
   route: 'M6 19a2 2 0 1 0 0-4a2 2 0 1 0 0 4M18 9a2 2 0 1 0 0-4a2 2 0 1 0 0 4M8 17h5a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h5',
   area: 'M4 8l6-4 8 3 2 9-7 4-8-3z',
+  neighbors: 'M4 5.5h16M4 12h16M4 18.5h16M8 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
   flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
   districts: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   stats: 'M5 20V10M10 20V4M15 20v-7M20 20v-11',

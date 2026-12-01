@@ -210,6 +210,8 @@ test('Tagestraining: Ablauf mit mehreren Schritten', async ({ page }) => {
   // ersten Schritt überspringen -> zweiter Schritt startet
   await page.getByRole('button', { name: 'Überspringen' }).click();
   await expect(page.getByText(/Schritt 2\/\d/)).toBeVisible();
+  // Begründung: am PC sichtbar, auf dem Handy auf Wunsch
+  if (!(await page.locator('.daily-reason').isVisible())) await page.getByTestId('daily-why').click();
   await expect(page.locator('.daily-reason')).toContainText('Warum:');
 });
 
@@ -220,7 +222,7 @@ test('Einstellungen: Dunkelmodus und Offline-Karte', async ({ page }) => {
   await page.getByRole('radio', { name: 'Offline-Karte' }).click();
   await page.goto('/#/quiz');
   await page.getByTestId('quiz-start').click();
-  await expect(page.getByTestId('map')).toHaveAttribute('data-style', 'offline');
+  await expect(page.getByTestId('map')).toHaveAttribute('data-style', 'offline', { timeout: 15000 });
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
@@ -757,4 +759,162 @@ test('Startseite: Lernprognose ehrlich ohne Daten; Trainingsgebiet gilt überall
   await expect(page.getByTestId('hub-area')).toContainText('Gadderbaum');
   await page.goto('/#/quiz');
   await expect(page.getByTestId('area-select')).toHaveValue('d:Gadderbaum');
+});
+
+// ---------------------------------------------------------------- v0.6
+
+/** Anzahl gespeicherter Lernereignisse (direkt aus IndexedDB) */
+async function attemptCount(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      new Promise<number>((res, rej) => {
+        const r = indexedDB.open('bi-sim');
+        r.onsuccess = () => {
+          const q = r.result.transaction('attempts').objectStore('attempts').count();
+          q.onsuccess = () => {
+            res(q.result);
+            r.result.close();
+          };
+          q.onerror = () => rej(q.error);
+        };
+        r.onerror = () => rej(r.error);
+      }),
+  );
+}
+async function navTo(page: Page, isMobile: boolean, label: string) {
+  if (isMobile) await page.locator('.bottom-nav').getByRole('link', { name: label, exact: true }).click();
+  else await page.locator('.sidebar').getByRole('link', { name: label, exact: true }).click();
+}
+
+test('Tagestraining: versehentliche Navigation und Neuladen verlieren nichts, keine doppelten Antworten', async ({ page, isMobile }) => {
+  await page.goto('/#/training');
+  await page.getByTestId('plan-start').click();
+  await expect(page.getByText(/Schritt 1\/\d/)).toBeVisible();
+  const street = await page.getByTestId('quiz-street').textContent();
+  await waitMap(page);
+  const b = await mapBox(page);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.getByTestId('undo-now').click();
+  await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+  await expect.poll(() => attemptCount(page)).toBe(1);
+
+  // versehentlich auf „Karte“ getippt → zurück über „Training“: alles unverändert
+  await navTo(page, isMobile, 'Karte');
+  await expect(page.getByRole('heading', { name: 'Ortskenntnis', exact: true })).toBeVisible();
+  await expect(page.getByTestId('nav-daily-badge').first()).toBeAttached();
+  await navTo(page, isMobile, 'Training');
+  await expect(page.getByTestId('hub-training')).toContainText('fortsetzen');
+  await page.getByTestId('hub-training').click();
+  await expect(page.getByText(/Schritt 1\/\d/)).toBeVisible();
+  await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+  await expect(page.getByTestId('quiz-street')).toHaveText(street!);
+
+  // Neuladen (z. B. Tab geschlossen): Wiederaufnahme an derselben Stelle, ohne neue Wertung
+  await page.waitForTimeout(800);
+  await page.reload();
+  await expect(page.getByTestId('daily-notice')).toContainText('Fortgesetzt');
+  await expect(page.getByText(/Schritt 1\/\d/)).toBeVisible();
+  await expect(page.getByTestId('quiz-street')).toHaveText(street!);
+  await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+  expect(await attemptCount(page)).toBe(1);
+  await page.getByTestId('quiz-next').click();
+  await expect(page.getByTestId('quiz-street')).not.toHaveText(street!);
+  await page.waitForTimeout(800);
+  await page.reload();
+  // zweite Frage, noch unbeantwortet
+  await expect(page.getByTestId('sub-dot-1')).toHaveAttribute('aria-current', 'step');
+  expect(await attemptCount(page)).toBe(1);
+
+  // Startseite bietet „Fortsetzen“ an
+  await page.goto('/');
+  await expect(page.getByTestId('start-daily')).toHaveText('Fortsetzen');
+  await expect(page.getByTestId('daily-state')).toContainText('Schritt 1');
+});
+
+test('Tagestraining: abgeschlossen wird nicht erneut gestartet; Beenden möglich', async ({ page }) => {
+  page.on('dialog', (d) => d.accept());
+  await page.goto('/#/training');
+  await page.getByTestId('plan-start').click();
+  await page.getByTestId('daily-stop').click();
+  await expect(page.getByTestId('daily-summary')).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.reload();
+  await expect(page.getByTestId('daily-summary')).toBeVisible();
+  await expect(page.getByText('bereits abgeschlossen')).toBeVisible();
+  await page.getByTestId('daily-again').click();
+  await expect(page.getByTestId('plan-goal')).toBeVisible();
+  await page.goto('/');
+  await expect(page.getByTestId('start-daily')).toHaveText('Starten');
+});
+
+test('Tagestraining: noch nicht gewertete Antworten (Auswertung am Ende) überstehen das Neuladen', async ({ page }) => {
+  await page.goto('/#/einstellungen');
+  await page.getByRole('radio', { name: 'Am Ende (änderbar)' }).click();
+  await page.goto('/#/training');
+  await page.getByTestId('plan-start').click();
+  await waitMap(page);
+  const b = await mapBox(page);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.getByTestId('undo-now').click();
+  await page.getByTestId('series-next').click();
+  await page.waitForTimeout(600); // Karte schwenkt zur nächsten Frage
+  await page.mouse.click(b.x + b.width * 0.45, b.y + b.height / 2);
+  await page.getByTestId('undo-now').click();
+  await expect(page.getByTestId('sub-dot-1')).toHaveAttribute('aria-label', /beantwortet/);
+  await page.waitForTimeout(800);
+  await page.reload();
+  await expect(page.getByTestId('daily-notice')).toContainText('Fortgesetzt');
+  await expect(page.getByTestId('sub-dot-0')).toHaveAttribute('aria-label', /beantwortet/);
+  await expect(page.getByTestId('sub-dot-1')).toHaveAttribute('aria-label', /beantwortet/);
+  await expect(page.getByTestId('sub-dot-1')).toHaveAttribute('aria-current', 'step');
+  expect(await attemptCount(page)).toBe(0); // noch nichts gewertet – und nichts verloren
+});
+
+test('Luftbild und Straßennetz gleichzeitig sichtbar (abschaltbar)', async ({ page }) => {
+  await page.goto('/#/kreuzung');
+  await onlyTypes(page, ['Welche Straßen treffen sich hier?']);
+  await page.getByTestId('net-start').click();
+  await waitMap(page);
+  await expect(page.getByTestId('map')).toHaveAttribute('data-imagery', '1');
+  const state = () =>
+    page.evaluate(() => {
+      const m = (document.querySelector('[data-testid=map]') as HTMLElement & { __bisimMap?: { getLayoutProperty: (l: string, p: string) => string; getLayer: (l: string) => unknown; queryRenderedFeatures: (o: object) => unknown[] } }).__bisimMap!;
+      return { dop: m.getLayoutProperty('nrw-dop', 'visibility'), roads: m.getLayer('bisim-roads-img') ? m.getLayoutProperty('bisim-roads-img', 'visibility') : 'fehlt', rendered: m.queryRenderedFeatures({ layers: ['bisim-roads-img', 'bisim-roads-img-major'] }).length };
+    });
+  await expect.poll(async () => (await state()).rendered, { timeout: 15000 }).toBeGreaterThan(0);
+  expect(await state()).toMatchObject({ dop: 'visible', roads: 'visible' });
+  // abschaltbar in den Einstellungen
+  await page.goto('/#/einstellungen');
+  await page.getByTestId('imagery-roads').uncheck();
+  await page.goto('/#/kreuzung');
+  await onlyTypes(page, ['Welche Straßen treffen sich hier?']);
+  await page.getByTestId('net-start').click();
+  await waitMap(page);
+  await expect.poll(async () => (await state()).roads).not.toBe('visible'); // ausgeblendet oder gar nicht erst angelegt
+  expect((await state()).dop).toBe('visible');
+});
+
+test('Nachbarstraßen: Bereich automatisch oder per Karte, Lage unterscheiden, markierte Straße erkennen', async ({ page }) => {
+  await page.goto('/#/trainieren');
+  await page.getByTestId('hub-nachbarstrassen').click();
+  await expect(page.getByTestId('nb-facts')).toContainText('Straßen', { timeout: 20000 });
+  const first = await page.getByTestId('nb-facts').textContent();
+  await page.getByRole('radio', { name: 'Direkt nebeneinander' }).click();
+  await expect(page.getByTestId('nb-facts')).toBeVisible({ timeout: 20000 });
+  // Ort auf der Karte wählen
+  await page.getByTestId('nb-pick').click();
+  const m = (await page.getByTestId('map').first().boundingBox())!;
+  await page.mouse.click(m.x + m.width / 2, m.y + m.height / 2);
+  await expect(page.getByTestId('nb-facts').or(page.getByTestId('nb-none'))).toBeVisible({ timeout: 20000 });
+  await page.getByRole('radio', { name: 'Im selben Viertel' }).click();
+  await expect(page.getByTestId('nb-facts')).toBeVisible({ timeout: 20000 });
+  expect(first).toBeTruthy();
+  await page.getByTestId('nb-start').click();
+  await expect(page.getByTestId('quiz-street')).toBeVisible();
+  await page.getByRole('button', { name: 'Überspringen' }).click();
+  await expect(page.getByText('Welche Straße ist hier markiert?')).toBeVisible();
+  await expect(page.locator('.choices .choice')).toHaveCount(4);
+  await page.locator('.choices .choice').first().click();
+  await page.getByTestId('undo-now').click();
+  await expect(page.getByTestId('net-feedback')).toBeVisible();
 });

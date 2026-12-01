@@ -125,6 +125,48 @@ function ensureDopProtocol() {
 }
 let roadsCache: GeoJSON.FeatureCollection | null = null;
 
+/** Quelle des eigenen Straßennetzes (einmal je Karte; Kacheln bis Zoom 15, darüber vergrößert – spart Rechenzeit) */
+function ensureRoadsSource(map: MLMap, ds: Dataset) {
+  if (!map.getSource('bisim-roads')) map.addSource('bisim-roads', { type: 'geojson', data: roadsGeoJson(ds), maxzoom: 15 });
+}
+
+/**
+ * Straßennetz ÜBER dem Luftbild (nicht statt): helle Linie mit dunkler Kontur – auf hellen und dunklen Bildpartien
+ * erkennbar, schmal genug, um Fahrbahnen und Kreuzungen im Bild nicht zu verdecken. Keine Namen.
+ * Liegt direkt über dem Luftbild und unter Bezirksgrenzen und Aufgabenmarkierungen.
+ */
+function ensureImageryRoads(map: MLMap, ds: Dataset, visibility: 'visible' | 'none') {
+  ensureRoadsSource(map, ds);
+  if (map.getLayer('bisim-roads-img')) return;
+  const before = map.getLayer('bisim-districts') ? 'bisim-districts' : undefined;
+  const layout = { 'line-cap': 'round', 'line-join': 'round', visibility } as const;
+  // Stadtübersicht: nur Hauptstraßen (übersichtlich und schnell); ab Zoom 13 das ganze Netz
+  for (const [suffix, filter, minzoom] of [
+    ['-major', ['==', ['get', 'k'], 2], 0],
+    ['', ['<', ['get', 'k'], 2], 13],
+  ] as const) {
+    map.addLayer(
+      {
+        id: `bisim-roads-img${suffix}-case`, type: 'line', source: 'bisim-roads', minzoom, filter: filter as never, layout,
+        paint: { 'line-color': '#101418', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['match', ['get', 'k'], 2, 2.2, 1, 1, 0], 14, ['match', ['get', 'k'], 2, 4.2, 1, 2.8, 1.4], 17, ['match', ['get', 'k'], 2, 8, 1, 6, 3], 19, ['match', ['get', 'k'], 2, 11, 1, 8.5, 4]] },
+      },
+      before,
+    );
+    map.addLayer(
+      {
+        id: `bisim-roads-img${suffix}`, type: 'line', source: 'bisim-roads', minzoom, filter: filter as never, layout,
+        paint: {
+          'line-color': ['match', ['get', 'k'], 2, '#ffd43b', 1, '#ffffff', '#dee2e6'],
+          'line-opacity': ['match', ['get', 'k'], 0, 0.75, 0.92],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['match', ['get', 'k'], 2, 1.1, 1, 0.45, 0], 14, ['match', ['get', 'k'], 2, 2.4, 1, 1.5, 0.7], 17, ['match', ['get', 'k'], 2, 5, 1, 3.6, 1.6], 19, ['match', ['get', 'k'], 2, 7, 1, 5, 2.2]],
+        },
+      },
+      before,
+    );
+  }
+}
+const IMAGERY_ROAD_LAYERS = ['bisim-roads-img-major-case', 'bisim-roads-img-major', 'bisim-roads-img-case', 'bisim-roads-img'];
+
 function roadsGeoJson(ds: Dataset): GeoJSON.FeatureCollection {
   if (roadsCache) return roadsCache;
   const major = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link', 'secondary_link']);
@@ -210,11 +252,13 @@ export function MapView(props: Props) {
     const col = dark ? ROAD_COLORS.dark : ROAD_COLORS.light;
     // Offline: eigenes Straßennetz als Basiskarte. Online + dunkel: zusätzlich darüber, weil die
     // dunkle Online-Karte Straßen in der Nahansicht nur sehr kontrastarm zeigt.
-    if (ds && (kind === 'offline' || dark) && !map.getSource('bisim-roads')) {
-      map.addSource('bisim-roads', { type: 'geojson', data: roadsGeoJson(ds) });
+    if (ds && (kind === 'offline' || dark) && !map.getLayer('bisim-roads')) {
+      ensureRoadsSource(map, ds);
       map.addLayer({ id: 'bisim-roads-case', type: 'line', source: 'bisim-roads', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': col.casing, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['match', ['get', 'k'], 2, 3, 1, 1.5, 0.8], 17, ['match', ['get', 'k'], 2, 16, 1, 11, 4]] } });
       map.addLayer({ id: 'bisim-roads', type: 'line', source: 'bisim-roads', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'k'], 2, col.major, 1, col.minor, col.path], 'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['match', ['get', 'k'], 2, 2, 1, 0.8, 0.4], 17, ['match', ['get', 'k'], 2, 13, 1, 9, 2.5]] } });
     }
+    // Straßennetz über dem Luftbild: erst anlegen, wenn es gebraucht wird (spart Rechenzeit bei reinen Kartenansichten)
+    if (ds && propsRef.current.imagery && settings.imageryRoads) ensureImageryRoads(map, ds, 'visible');
     if (ds && !map.getSource('bisim-districts')) {
       const fc: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: ds.districts.map((d) => ({ type: 'Feature', properties: { name: d.name }, geometry: { type: 'MultiPolygon', coordinates: d.polys } })) };
       map.addSource('bisim-districts', { type: 'geojson', data: fc });
@@ -279,6 +323,8 @@ export function MapView(props: Props) {
       map.addControl(ctl, 'top-right');
     }
     mapRef.current = map;
+    // für automatische Tests: Kartenzustand (Ebenen) prüfbar
+    (container.current as HTMLDivElement & { __bisimMap?: MLMap }).__bisimMap = map;
     const handle: MapHandle = {
       map,
       setLines(id, lines) {
@@ -417,6 +463,17 @@ export function MapView(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.basemap, dark, props.ds]);
 
+  // ---- Sichtbare Höhe des Trainingsbereichs für das Layout (Seitenleiste scrollt, Karte bleibt stehen)
+  useEffect(() => {
+    const tr = wrapRef.current?.closest('.trainer') as HTMLElement | null;
+    if (!tr || typeof ResizeObserver === 'undefined') return;
+    const set = () => tr.style.setProperty('--trainer-h', `${tr.clientHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(tr);
+    return () => ro.disconnect();
+  }, []);
+
   // ---- Kartenmaximierung: Karte füllt den Bildschirm, Aufgabenfelder treten zurück (nichts wird verworfen)
   useEffect(() => {
     if (maxBtn.current) setMaxBtnState(maxBtn.current, maxed);
@@ -484,14 +541,24 @@ export function MapView(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.streetLabels, props.ds]);
 
-  // ---- Luftbild ein/aus (eigene Straßenlinien dann ausblenden, damit das Bild unverfälscht bleibt)
+  // ---- Luftbild ein/aus; Straßennetz auf Wunsch (Standard) als schmale Linien darüber
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     const vis = props.imagery ? 'visible' : 'none';
     if (map.getLayer('nrw-dop')) map.setLayoutProperty('nrw-dop', 'visibility', vis);
+    // flächige Basis-Straßen (Offline-/Dunkelkarte) würden das Bild verdecken → dort die schmalen Luftbild-Linien
     for (const l of ['bisim-roads-case', 'bisim-roads']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', props.imagery ? 'none' : 'visible');
-  }, [props.imagery, styleKind]);
+    const roadsVis = props.imagery && settings.imageryRoads ? 'visible' : 'none';
+    if (roadsVis === 'visible' && props.ds) {
+      try {
+        ensureImageryRoads(map, props.ds, 'visible');
+      } catch {
+        /* Stil lädt noch – wird beim Laden des Stils angelegt */
+      }
+    }
+    for (const l of IMAGERY_ROAD_LAYERS) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', roadsVis);
+  }, [props.imagery, styleKind, settings.imageryRoads]);
 
   // ---- Bezirksgrenzen ein/aus
   useEffect(() => {
