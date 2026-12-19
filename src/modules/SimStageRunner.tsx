@@ -10,7 +10,8 @@ import { bearing, formatDistance, haversine, type LngLat } from '../geo/geo';
 import { COMPASS8, compassName8, scoreCompass } from '../geo/heading';
 import { namesMatch } from '../learning/names';
 import { scoreFromDistance, shuffle } from '../learning/quiz';
-import { recordAnswer } from '../learning/service';
+import { persistAnswer } from '../learning/answerQueue';
+import { logError } from '../storage/errorLog';
 import { useSessionLog } from '../learning/session';
 import { compareNames, comparisonText, type NameComparison } from '../learning/streetMatch';
 import { applyTips, tipCost, tipsCompass, tipsDistrict, tipsEliminate, tipsMainRoad, tipsNameStreet, tipsPosition, type Tip } from '../learning/tips';
@@ -234,7 +235,9 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
     const s = start.street;
     const tipsOn = settings.tipsEnabled;
     // Ablenkoptionen nur aus dem Trainingsgebiet
-    const nearNames = nearbyNames(ds, start.point, [s.name], area);
+    // gleicher Zufall je Startort: nach dem Fortsetzen dieselben Antwortoptionen
+    const rng = seededRng(start.edge.id * 7919 + Math.round(start.point[0] * 1e5) + stage);
+    const nearNames = nearbyNames(ds, start.point, [s.name], area, 3, rng);
     const qs: Q[] = [];
     const streetTips = (st: Street, options: string[], h: Help, exclude: string[] = [], showDistrict = true): Tip[] => {
       if (!tipsOn) return [];
@@ -245,7 +248,7 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
       return tipsNameStreet(ds, st, { at: start.point, exclude, showDistrict, area });
     };
     if (stage === 1) {
-      const options = shuffle([s.name, ...nearNames]);
+      const options = shuffle([s.name, ...nearNames], rng);
       qs.push({ key: 'strasse', text: 'Welche Straße ist das?', kind: 'street', correct: [s.name], options, help, error: 'nicht-erkannt', street: s, tips: streetTips(s, options, help) });
     } else if (stage === 2) {
       // Einzelaufgabe: genau eine Orientierungsfrage pro Ort
@@ -266,7 +269,7 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
       if (nc) {
         const cn = [...new Set(nc.streets.map((i) => ds.streets[i].name))];
         const target = ds.streets[nc.streets[0]];
-        const opts = shuffle([cn[0], ...nearbyNames(ds, start.point, [...cn, s.name], area)]);
+        const opts = shuffle([cn[0], ...nearbyNames(ds, start.point, [...cn, s.name], area, 3, rng)], rng);
         qs.push({ key: 'naechste', text: `Welche Straße kreuzt als Nächstes (nach ca. ${fmtDist(nc.dist + 20)})?`, kind: 'street', correct: cn, options: opts, help, error: 'kreuzung-nicht-erkannt', street: target, tips: streetTips(target, opts, help, [s.name, ...cn.slice(1)], false) });
         // Abbiegen an dieser Kreuzung
         const node = nc.node;
@@ -284,12 +287,12 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
         const left = turns.filter((t) => t.a < -35 && t.a > -145);
         const side = right.length === 1 ? { dir: 'rechts', t: right[0] } : left.length === 1 ? { dir: 'links', t: left[0] } : null;
         if (side && !(side.dir === 'rechts' ? left : right).some((x) => x.name === side.t.name)) {
-          const o = shuffle([side.t.name, ...shuffle(nearNames.filter((x) => x !== side.t.name)).slice(0, 3)]);
+          const o = shuffle([side.t.name, ...shuffle(nearNames.filter((x) => x !== side.t.name), rng).slice(0, 3)], rng);
           qs.push({ key: 'abbiegen', text: `Du biegst an dieser Kreuzung ${side.dir} ab. Auf welcher Straße bist du dann?`, kind: 'street', correct: [side.t.name], options: o, help, error: 'kreuzung-nicht-erkannt', street: side.t.street, tips: streetTips(side.t.street, o, help, [s.name, ...cn], false) });
         }
       }
       if (!qs.length) {
-        const options = shuffle([s.name, ...nearNames]);
+        const options = shuffle([s.name, ...nearNames], rng);
         qs.push({ key: 'strasse', text: 'Welche Straße ist das?', kind: 'street', correct: [s.name], options, help, error: 'nicht-erkannt', street: s, tips: streetTips(s, options, help) });
       }
     }
@@ -428,13 +431,14 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
     const avg = Object.values(scores).reduce((a, b) => a + b, 0) / n;
     const result = { avg, scores };
     setRecorded(result);
-    await recordAnswer({
+    // im Hintergrund speichern (Wiederholung, Antwortschlüssel) – „Weiter“ wartet nicht darauf
+    persistAnswer({
       id: `location:${start.street.id}`, kind: 'location', ref: start.street.id, label: `Standort ${start.street.name}`, district: start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 120000, errorType, dedupeKey: answerKey('end'),
       detail: { stage, help, ...scores, answers, ...imageDetail(start, image), ...(tipIds.length ? { tips: tipIds, tipCost: Math.round((cost / n) * 100) / 100, rawScore: Math.round((raw / n) * 1000) / 1000 } : {}), headingSource: start.headingSource },
       streets: [start.street.id],
     });
-    await saveHistory(historyEntry(start, image, scores, stage));
-    await session.finish();
+    saveHistory(historyEntry(start, image, scores, stage)).catch((e) => logError('Simulationsverlauf speichern', e, { silent: true }));
+    session.finish().catch((e) => logError('Trainingseinheit speichern', e, { silent: true }));
     return result;
   };
 
@@ -743,9 +747,9 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
     const avg = vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length);
     const ids = track.streetsVisited.map((i) => ds.streets[i].id);
     const tl = tipLog.current;
-    await recordAnswer({ id: `location:${track.start.street.id}`, kind: 'location', ref: track.start.street.id, label: `Strecke ab ${track.start.street.name}`, district: track.start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 400000, errorType: errors.current[0], dedupeKey: answerKey('end'), detail: { stage, ...scores.current, ...(tl.ids.length ? { tips: tl.ids, tipCost: Math.round((tl.cost / Math.max(1, tl.n)) * 100) / 100, rawScore: Math.round((tl.raw / Math.max(1, tl.n)) * 1000) / 1000 } : {}) }, streets: ids });
-    await saveHistory({ ts: Date.now(), point: track.start.point, street: track.start.street.name, scores: { ...scores.current }, stage });
-    await session.finish();
+    persistAnswer({ id: `location:${track.start.street.id}`, kind: 'location', ref: track.start.street.id, label: `Strecke ab ${track.start.street.name}`, district: track.start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 400000, errorType: errors.current[0], dedupeKey: answerKey('end'), detail: { stage, ...scores.current, ...(tl.ids.length ? { tips: tl.ids, tipCost: Math.round((tl.cost / Math.max(1, tl.n)) * 100) / 100, rawScore: Math.round((tl.raw / Math.max(1, tl.n)) * 1000) / 1000 } : {}) }, streets: ids });
+    saveHistory({ ts: Date.now(), point: track.start.point, street: track.start.street.name, scores: { ...scores.current }, stage }).catch((e) => logError('Simulationsverlauf speichern', e, { silent: true }));
+    session.finish().catch((e) => logError('Trainingseinheit speichern', e, { silent: true }));
     onDone(avg, scores.current);
   };
 
@@ -886,4 +890,13 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
       )}
     </div>
   );
+}
+
+/** Deterministischer Zufall (gleiche Antwortoptionen nach dem Fortsetzen) */
+function seededRng(seed: number) {
+  let x = (Math.abs(Math.floor(seed)) % 2147483646) + 1;
+  return () => {
+    x = (x * 16807) % 2147483647;
+    return (x - 1) / 2147483646;
+  };
 }

@@ -15,6 +15,7 @@ import { StartSelect, useChosenStart } from '../components/StartSelect';
 import { buildAreaFilter } from '../data/areas';
 import { AreaScope } from '../data/scope';
 import { formatDistance, haversine } from '../geo/geo';
+import { RunFrame, useRun } from '../components/RunHost';
 
 export function RoutePage() {
   const { ds, error } = useDataset();
@@ -22,9 +23,9 @@ export function RoutePage() {
   const urlArea = params.get('area') ?? (params.get('district') ? `d:${params.get('district')}` : null);
   const { key: areaKey, area, setKey: setAreaKey } = useArea(ds, urlArea);
   const [difficulty, setDifficulty] = useState<Difficulty>(1);
-  const [task, setTask] = useState<RouteTask | null>(null);
   const [info, setInfo] = useState<string | null>(null);
-  const [run, setRun] = useState(0);
+  // laufende Routenaufgabe wird gespeichert (Zeichnung, Eingaben) und nach Neuladen/Rückkehr fortgesetzt
+  const R = useRun<{ task: RouteTask; mode: string; locateTarget: boolean }>('route', ds);
   const [locateTarget, setLocateTarget] = useState(false);
   type RMode = 'zeichnen' | 'kopf' | 'bezirke' | 'vergleich';
   const [mode, setMode] = useState<RMode>('zeichnen');
@@ -33,7 +34,11 @@ export function RoutePage() {
   const [compare, setCompare] = useState(0);
   const chosen = useChosenStart(ds);
   if (error) return <ErrorBox>{error}</ErrorBox>;
-  if (!ds) return <Loading />;
+  if (!ds || !R.loaded) return <Loading />;
+  const setTask = (t: RouteTask | null) => {
+    if (t) R.begin({ task: t, mode, locateTarget }, { title: 'Routenplanung', areaKey, areaName: area?.name ?? 'Ganz Bielefeld', total: 1 });
+    else R.end();
+  };
 
   const newTask = () => {
     if (mode === 'vergleich') {
@@ -52,7 +57,6 @@ export function RoutePage() {
       if (t) t = { ...t, start: { ...t.start, label: chosen.sp.name } };
     } else t = mode === 'bezirke' ? generateRouteTask(ds, { difficulty, districts: [fromD, toD] }) : generateRouteTask(ds, { difficulty, area, intersectionsOnly: mode === 'kopf' });
     if (!t) setInfo('Für diese Auswahl wurde keine passende Aufgabe gefunden. Wähle eine geringere Entfernung oder einen anderen Bezirk.');
-    setRun((r) => r + 1);
     setTask(t);
   };
   const repeatDue = async () => {
@@ -63,13 +67,22 @@ export function RoutePage() {
     if (!ds.nodes[a] || !ds.nodes[b]) return setInfo('Die gespeicherte Route passt nicht mehr zum aktuellen Datensatz.');
     const start = placeForNode(ds, a);
     const target = placeForNode(ds, b);
-    setRun((r) => r + 1);
     setTask({ id: due.ref, start, target, straight: haversine(start.point, target.point), district: due.district });
   };
 
   if (compare) return <RouteCompareRunner key={compare} ds={ds} area={area} from={chosen ? { node: chosen.node, label: chosen.sp.name } : undefined} onDone={() => setCompare(0)} />;
-  if (task && mode === 'kopf') return <MentalRouteRunner key={run} ds={ds} task={task} startStreet={chosen && task.start.node === chosen.node ? chosen.street : null} onDone={() => setTask(null)} />;
-  if (task) return <RouteRunner key={run} ds={ds} task={task} locateTarget={locateTarget} onNewTask={newTask} onDone={() => setTask(null)} />;
+  if (R.run) {
+    const { task, mode: m, locateTarget: lt } = R.run.payload;
+    return (
+      <RunFrame title={m === 'kopf' ? 'Route im Kopf' : 'Routenplanung'} resumed={R.run.resumed} memory={R.memory} onEnd={R.end}>
+        {m === 'kopf' ? (
+          <MentalRouteRunner key={R.run.id} ds={ds} task={task} embedded startStreet={chosen && task.start.node === chosen.node ? chosen.street : null} onDone={() => R.end()} />
+        ) : (
+          <RouteRunner key={R.run.id} ds={ds} task={task} locateTarget={lt} embedded onNewTask={newTask} onDone={() => R.end()} />
+        )}
+      </RunFrame>
+    );
+  }
   return (
     <Page title="Routenplanung">
       <div className="card form">

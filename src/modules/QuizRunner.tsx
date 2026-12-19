@@ -3,7 +3,7 @@ import type { Dataset, Street } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
 import { formatDistance, type LngLat } from '../geo/geo';
 import { ERROR_LABEL, hitTolerance, scoreStreetAnswer, type StreetAnswer } from '../learning/quiz';
-import { recordAnswer, streetItemId } from '../learning/service';
+import { streetItemId } from '../learning/service';
 import { useSessionLog, type RunSummary } from '../learning/session';
 import { statusOf, STATUS_LABEL, type LearnItem } from '../learning/srs';
 import { tipsFindStreet } from '../learning/tips';
@@ -13,7 +13,8 @@ import { useOrientation } from '../map/useOrientation';
 import { Countdown, OrientationBar } from '../components/ui';
 import { UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
-import { SubtaskNav, toneOfScore, useSeries, type SubStatus } from '../components/SubtaskNav';
+import { SubtaskNav, toneOfScore, useAnswerSaver, useSeries, type SaveFields, type SubStatus } from '../components/SubtaskNav';
+import { logError } from '../storage/errorLog';
 import { useAnswerKey, useStepState } from '../components/StepMemory';
 import { useSettings } from '../settings/settings';
 import { useKnownLabels } from '../map/useKnownLabels';
@@ -29,8 +30,10 @@ interface Props {
   hideLabels?: number[];
 }
 
-type Result = StreetAnswer & { tap: LngLat; timeout?: boolean; final: number; raw: number; item?: LearnItem };
-interface Entry {
+type Result = StreetAnswer & { tap: LngLat; timeout?: boolean; final: number; raw: number };
+interface Entry extends SaveFields {
+  /** Lernstand nach dem Speichern (für die Anzeige „nächste Wiederholung“) */
+  item?: LearnItem;
   tap?: LngLat;
   mpp?: number;
   ms?: number;
@@ -57,6 +60,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
   const street = streets[idx];
   const entry = entries[idx] ?? {};
   const undo = useDelayedCommit();
+  const saveAnswer = useAnswerSaver(series);
   const done = useRef(false);
   const evaluating = useRef(new Set<number>());
   const labels = useKnownLabels(ds, street ? new Set([...(ds.byStreetName.get(street.name) ?? []).map((s) => s.idx), ...(hideLabels ?? [])]) : undefined);
@@ -111,24 +115,37 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handle, idx, tips.n, resKey]);
 
-  /** Eine Unteraufgabe werten und speichern (genau einmal je Straße) */
-  const evaluate = async (i: number, e: Entry): Promise<void> => {
+  /**
+   * Eine Unteraufgabe werten (genau einmal je Straße). Die Rückmeldung erscheint sofort; gespeichert wird im
+   * Hintergrund (mit Wiederholung und Antwortschlüssel) – ein langsames oder gestörtes Speichern hält die Aufgabe
+   * nicht mehr fest.
+   */
+  const evaluate = (i: number, e: Entry): void => {
     const s = streets[i];
     if (!s || entries[i]?.res || evaluating.current.has(i)) return;
     evaluating.current.add(i);
-    const ms = e.ms ?? 20000;
-    const tol = hitTolerance(e.mpp ?? 3);
-    const base: StreetAnswer & { tap: LngLat; timeout?: boolean } = e.tap
-      ? { ...scoreStreetAnswer(ds, s, e.tap, tol), tap: e.tap }
-      : { dist: Infinity, nearest: s.c, score: 0, grade: 'daneben', gradeLabel: e.timeout ? 'Zeit abgelaufen' : 'Nicht beantwortet', tap: s.c, timeout: true, errorType: e.timeout ? 'zeit' : 'ausgelassen' };
-    const t = makeTipsCtl(settings.tipsEnabled ? tipsFindStreet(ds, s, { areaDistricts: area?.districts, known, area }) : [], e.tipsN ?? 0, () => {});
-    const final = t.apply(base.score);
-    const item = await recordAnswer({
-      id: streetItemId(s.id), kind: 'street', ref: s.id, label: ds.streetLabel(s), district: ds.primaryDistrict(s) ?? undefined,
-      module: 'quiz', score: final, dedupeKey: answerKey(`q${i}`), ms, slowMs: 20000, errorType: base.errorType, detail: { dist: Number.isFinite(base.dist) ? Math.round(base.dist) : null, ...t.detail(base.score) },
-    });
-    session.log(final, ms);
-    series.patch(i, { res: { ...base, final, raw: base.score, item } });
+    try {
+      const ms = e.ms ?? 20000;
+      const tol = hitTolerance(e.mpp ?? 3);
+      const base: StreetAnswer & { tap: LngLat; timeout?: boolean } = e.tap
+        ? { ...scoreStreetAnswer(ds, s, e.tap, tol), tap: e.tap }
+        : { dist: Infinity, nearest: s.c, score: 0, grade: 'daneben', gradeLabel: e.timeout ? 'Zeit abgelaufen – nicht rechtzeitig beantwortet' : 'Nicht beantwortet', tap: s.c, timeout: true, errorType: e.timeout ? 'zeit' : 'ausgelassen' };
+      const t = makeTipsCtl(settings.tipsEnabled ? tipsFindStreet(ds, s, { areaDistricts: area?.districts, known, area }) : [], e.tipsN ?? 0, () => {});
+      const final = t.apply(base.score);
+      series.patch(i, { ...(e.tap ? { tap: e.tap, mpp: e.mpp, ms } : {}), res: { ...base, final, raw: base.score } });
+      session.log(final, ms);
+      saveAnswer(
+        i,
+        {
+          id: streetItemId(s.id), kind: 'street', ref: s.id, label: ds.streetLabel(s), district: ds.primaryDistrict(s) ?? undefined,
+          module: 'quiz', score: final, dedupeKey: answerKey(`q${i}`), ms, slowMs: 20000, errorType: base.errorType, detail: { dist: Number.isFinite(base.dist) ? Math.round(base.dist) : null, ...t.detail(base.score) },
+        },
+        (item) => ({ item }),
+      );
+    } catch (err) {
+      evaluating.current.delete(i);
+      logError('Straßenquiz: Antwort auswerten', err);
+    }
   };
 
   const onMapTap = (p: LngLat, mpp: number) => {
@@ -190,7 +207,11 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
           <span className="pill">
             {idx + 1} / {streets.length}
           </span>
-          {timeLimit > 0 && mode === 'sofort' && !reviewing && <Countdown seconds={timeLimit} running={!res} resetKey={idx} onExpire={() => evaluate(idx, { ...entry, timeout: true, tap: undefined, ms: timeLimit * 1000 })} />}
+          {timeLimit > 0 && mode === 'sofort' && !reviewing && <Countdown seconds={timeLimit} running={!res} resetKey={idx} onExpire={() => {
+                // Antwort bereits gegeben (läuft noch in der Bedenkzeit) → sie war rechtzeitig und wird gewertet
+                if (undo.isPending) undo.now();
+                else evaluate(idx, { ...entry, timeout: true, tap: undefined, ms: timeLimit * 1000 });
+              }} />}
           {mode === 'ende' && !series.evaluated && <span className="muted small">Auswertung am Ende · {answered}/{streets.length} beantwortet</span>}
           <span className="grow" />
           {!locked && <TipButton ctl={tips} />}
@@ -252,9 +273,9 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
                 </button>
               </li>
             )}
-            {res.item && (
+            {entry.item && (
               <li className="muted">
-                Lernstand: {STATUS_LABEL[statusOf(res.item)]} · nächste Wiederholung {res.item.interval >= 1 ? `in ${Math.round(res.item.interval)} Tag(en)` : 'in 10 Minuten'}
+                Lernstand: {STATUS_LABEL[statusOf(entry.item)]} · nächste Wiederholung {entry.item.interval >= 1 ? `in ${Math.round(entry.item.interval)} Tag(en)` : 'in 10 Minuten'}
               </li>
             )}
           </ul>

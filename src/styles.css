@@ -720,3 +720,21 @@ body.map-maximized.max-dock-hidden .trainer > .action-bar { display: none; }
 /* Nachbarstraßen */
 .nb-preview .nb-map { height: min(46vh, 380px); margin: 6px 0 8px; border-radius: 10px; overflow: hidden; }
 .btn.selected { border-color: var(--accent); background: var(--accent-soft); }
+
+/* v0.7: laufende Trainings, Fortsetzen-Hinweis */
+.running-runs h2 { margin: 0 0 6px; font-size: 1.05rem; }
+.run-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.run-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.run-notice { color: var(--ok); font-weight: 600; white-space: nowrap; }
+.run-frame .daily-head .daily-title { flex: 1; }
+
+/* v0.7: kein versehentliches Neuladen durch Herunterziehen (Pull-to-Refresh) */
+html, body { overscroll-behavior-y: none; }
+/* Hinweise oben (neue Version, Fehler, ausstehende Speicherung) – schweben über dem Inhalt, ohne ihn zu verschieben */
+.safety-banners { position: fixed; top: max(6px, env(safe-area-inset-top)); left: 8px; right: 8px; z-index: 90; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.safety-banner { pointer-events: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); font-size: 0.88rem; max-width: 640px; margin: 0 auto; width: 100%; }
+.safety-banner > span { flex: 1; min-width: 160px; }
+.safety-banner.warn { border-color: var(--warn); }
+.safety-banner.info { border-color: var(--accent); }
+@media (min-width: 900px) and (min-height: 561px) { .safety-banners { left: 232px; } }
+.error-log { max-height: 220px; overflow: auto; font-size: 0.75rem; background: var(--surface-2); padding: 8px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; }

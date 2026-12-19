@@ -10,6 +10,10 @@ interface Pending {
 /**
  * Verzögerte Auswertung mit Rückgängig: Eine Antwort wird erst nach kurzer Bedenkzeit gewertet.
  * Innerhalb dieser Zeit kann sie zurückgenommen oder durch eine andere ersetzt werden (keine Doppelbestätigung nötig).
+ *
+ * Zuverlässigkeit: Jede gewählte Antwort wird genau einmal übernommen – nach Ablauf der Bedenkzeit, bei „Jetzt
+ * werten“, beim Wechsel in eine andere App (Seite ausgeblendet) und beim Verlassen der Seite. Vorher wurde eine
+ * noch laufende Bedenkzeit beim Verlassen stillschweigend verworfen.
  */
 export function useDelayedCommit() {
   const { settings } = useSettings();
@@ -18,10 +22,20 @@ export function useDelayedCommit() {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fn = useRef<(() => void) | null>(null);
   const undoFn = useRef<(() => void) | null>(null);
+  const mounted = useRef(true);
   const clear = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
   };
+  /** Ausstehende Antwort übernehmen (höchstens einmal) */
+  const fire = useCallback(() => {
+    clear();
+    const f = fn.current;
+    fn.current = null;
+    undoFn.current = null;
+    if (mounted.current) setPending(null);
+    f?.();
+  }, []);
   const schedule = useCallback(
     (label: string, commit: () => void, onUndo?: () => void) => {
       clear();
@@ -37,15 +51,9 @@ export function useDelayedCommit() {
       fn.current = commit;
       undoFn.current = onUndo ?? null;
       setPending({ label, dur: delay, key: Date.now() });
-      timer.current = setTimeout(() => {
-        const f = fn.current;
-        fn.current = null;
-        undoFn.current = null;
-        setPending(null);
-        f?.();
-      }, delay);
+      timer.current = setTimeout(fire, delay);
     },
-    [delay],
+    [delay, fire],
   );
   const cancel = useCallback(() => {
     clear();
@@ -54,16 +62,26 @@ export function useDelayedCommit() {
     undoFn.current = null;
     setPending(null);
   }, []);
-  const now = useCallback(() => {
-    clear();
-    const f = fn.current;
-    fn.current = null;
-    undoFn.current = null;
-    setPending(null);
-    f?.();
-  }, []);
-  useEffect(() => clear, []);
-  return { pending, schedule, cancel, now, isPending: !!pending };
+  useEffect(() => {
+    mounted.current = true;
+    const onHide = () => {
+      if (document.visibilityState === 'hidden' && fn.current) fire();
+    };
+    const onPageHide = () => {
+      if (fn.current) fire();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onPageHide);
+      mounted.current = false;
+      // Seite verlassen, während die Bedenkzeit lief: Antwort übernehmen statt verwerfen
+      if (fn.current) fire();
+      clear();
+    };
+  }, [fire]);
+  return { pending, schedule, cancel, now: fire, isPending: !!pending };
 }
 
 export function UndoBar({ ctl, inline }: { ctl: ReturnType<typeof useDelayedCommit>; inline?: boolean }) {

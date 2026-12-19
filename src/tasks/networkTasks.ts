@@ -508,9 +508,11 @@ export class TaskFactory {
     const inside = ds.streets.filter((s) => s.d.length === 1 && s.d[0].n === D && s.len > 300 && this.uniqueName(s));
     const c = forced ?? this.pick(leaving);
     if (!c) return null;
+    // die Straße muss wirklich aus D hinausführen (bei gespeicherten Lernobjekten erneut prüfen)
+    const other = c.d.find((d) => d.n !== D && d.s >= 0.15)?.n ?? c.d.find((d) => d.n !== D)?.n;
+    if (!other || !c.d.some((d) => d.n === D)) return null;
     const options = this.options([c], inside);
     if (!options) return null;
-    const other = c.d.find((d) => d.n !== D)!.n;
     return {
       mode: 'choice', key: `relation:hinaus:${c.id}`, kind: 'relation', type: 'hinaus',
       question: `Welche dieser Straßen führt aus dem Stadtbezirk ${D} hinaus?`,
@@ -628,29 +630,82 @@ export class TaskFactory {
     return s ? this.taskForStreet(s, [type]) : null;
   }
 
-  generate(opts: { count: number; area?: AreaFilter | null; types?: TaskType[]; difficulty?: 1 | 2 | 3; dueKeys?: string[] }): NetworkTask[] {
+  /**
+   * Aufgaben zusammenstellen. Robust: Ein Fehler bei einer einzelnen Aufgabe (z. B. ungewöhnliche Geodaten oder ein
+   * altes Lernobjekt) überspringt nur diese Aufgabe – der Start scheitert nie daran. Fällige Wiederholungen außerhalb
+   * des Gebiets werden vorab günstig aussortiert, die Rechenzeit ist begrenzt.
+   */
+  generate(opts: { count: number; area?: AreaFilter | null; types?: TaskType[]; difficulty?: 1 | 2 | 3; dueKeys?: string[]; onError?: (where: string, e: unknown) => void; budgetMs?: number }): NetworkTask[] {
     const ds = this.ds;
     const types = opts.types?.length ? opts.types : (Object.keys(TASK_LABEL) as TaskType[]);
     const diff = opts.difficulty ?? 2;
     const area = opts.area ?? null;
     this.scope = area;
+    const t0 = Date.now();
+    const budget = opts.budgetMs ?? 2500;
+    const errors = new Set<string>();
+    const safe = <T,>(where: string, f: () => T): T | null => {
+      try {
+        return f();
+      } catch (e) {
+        const m = `${where}: ${(e as Error)?.message ?? e}`;
+        if (!errors.has(m)) {
+          errors.add(m);
+          opts.onError?.(where, e);
+        }
+        return null;
+      }
+    };
     const streets = ds.streets.filter((s) => (!area || area.hasStreet(s)) && ds.streetDifficulty(s) <= diff);
     const ints = ds.intersections.filter((it) => (!area || area.hasNode(it.n)) && it.s.every((i) => ds.streetDifficulty(ds.streets[i]) <= diff));
     const out: NetworkTask[] = [];
     const used = new Set<string>();
-    // fällige Wiederholungen zuerst
+    // fällige Wiederholungen zuerst (nur solche, die im Gebiet liegen können; höchstens ein Teil der Rechenzeit)
     for (const key of opts.dueKeys ?? []) {
-      if (out.length >= opts.count) break;
-      const t = this.fromKey(key);
-      if (t && types.includes(t.type) && !used.has(t.key) && this.taskInScope(t)) { out.push(t); used.add(t.key); }
+      if (out.length >= opts.count || Date.now() - t0 > budget * 0.6) break;
+      if (!this.keyMayBeInScope(key)) continue;
+      const t = safe(`Wiederholung ${key}`, () => this.fromKey(key));
+      if (t && types.includes(t.type) && !used.has(t.key) && safe('Gebietsprüfung', () => this.taskInScope(t))) {
+        out.push(t);
+        used.add(t.key);
+      }
     }
     let guard = 0;
-    while (out.length < opts.count && guard++ < opts.count * 40) {
+    while (out.length < opts.count && guard++ < opts.count * 40 && Date.now() - t0 < budget) {
       const type = this.pick(types)!;
-      const t = this.byType(type, streets, ints, area);
-      if (t && !used.has(t.key) && this.taskInScope(t)) { out.push(t); used.add(t.key); }
+      const t = safe(`Aufgabentyp ${type}`, () => this.byType(type, streets, ints, area));
+      if (t && !used.has(t.key) && safe('Gebietsprüfung', () => this.taskInScope(t))) {
+        out.push(t);
+        used.add(t.key);
+      }
     }
     return out;
+  }
+
+  private byId?: Map<string, Street>;
+  private intById?: Map<string, Intersection>;
+  private streetById(id: string) {
+    this.byId ??= new Map(this.ds.streets.map((s) => [s.id, s]));
+    return this.byId.get(id);
+  }
+  private intersectionById(id: string) {
+    this.intById ??= new Map(this.ds.intersections.map((it) => [it.id, it]));
+    return this.intById.get(id);
+  }
+  /** Schneller Vorabtest: kann die Aufgabe zu diesem Lernobjekt überhaupt im Gebiet liegen? */
+  private keyMayBeInScope(key: string): boolean {
+    if (!this.scope) return true;
+    const [kind, a] = key.split(':');
+    if (kind === 'intersection') {
+      const it = this.intersectionById(key.slice('intersection:'.length));
+      return !!it && this.nodeInScope(it.n);
+    }
+    if (kind !== 'relation') return false;
+    if (a === 'bereich') return this.districtsOf(this.scope).includes(key.split(':').slice(2).join(':').replace(/^d=/, ''));
+    const sid = key.split(':').slice(2).join(':').replace(/:(nördlich|südlich|östlich|westlich)$/, '');
+    const s = this.streetById(sid);
+    // Bezirksverbindungen dürfen außerhalb beginnen (siehe Kopfkommentar zu setScope)
+    return !!s && (a === 'verbindet' || this.inScope(s));
   }
 
   /** Aufgabe zu einem gespeicherten Lernobjekt wiederherstellen (für Wiederholungen). */
@@ -658,22 +713,22 @@ export class TaskFactory {
     const ds = this.ds;
     const [kind, a] = key.split(':');
     if (kind === 'intersection') {
-      const it = ds.intersections.find((x) => x.id === a);
+      const it = this.intersectionById(key.slice('intersection:'.length));
       if (!it) return null;
       const r = this.rng();
       return (r < 0.34 ? this.kreuzungBenennen(it) : r < 0.67 ? this.kreuzungNamen(it) : null) ?? this.kreuzungFinden(it);
     }
     if (kind === 'relation') {
       const sid = key.split(':').slice(2).join(':').replace(/:(nördlich|südlich|östlich|westlich)$/, '');
-      const s = ds.streets.find((x) => x.id === sid);
+      const s = this.streetById(sid);
       if (a === 'verbindet') {
-        const v = ds.streets.find((x) => x.id === key.slice('relation:verbindet:'.length));
+        const v = this.streetById(key.slice('relation:verbindet:'.length));
         return v ? this.verbindet(undefined, v) : null;
       }
       if (a === 'bereich') return this.bereich(null, sid.replace(/^d=/, ''));
       if (a === 'hinaus') {
-        const c = ds.streets.find((x) => x.id === sid);
-        return c ? this.hinaus(null, c.d.find((d) => d.s >= 0.15)?.n, c) : null;
+        const c = this.streetById(sid);
+        return c && c.d.length >= 2 ? this.hinaus(null, c.d.find((d) => d.s >= 0.15)?.n, c) : null;
       }
       if (a === 'achse') return s ? this.achse(null, s) : null;
       if (a === 'umfeld' && s) {

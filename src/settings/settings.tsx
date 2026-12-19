@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { kvGet, kvSet } from '../storage/db';
 
 export type Orientation = 'north' | 'heading' | 'manual';
@@ -62,11 +62,22 @@ const SettingsContext = createContext<Ctx>({ settings: DEFAULT_SETTINGS, update:
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [loaded, setLoaded] = useState(false);
+  // Änderungen, die vor dem Laden der gespeicherten Einstellungen passieren, werden gemerkt und danach in die
+  // gespeicherten Einstellungen eingemischt – sie überschreiben sie nicht mehr mit Standardwerten.
+  const loadedRef = useRef(false);
+  const early = useRef<Partial<Settings>>({});
   useEffect(() => {
     kvGet<Partial<Settings>>('settings', {})
-      .then((s) => setSettings({ ...DEFAULT_SETTINGS, ...s }))
+      .then((s) => {
+        const merged = { ...DEFAULT_SETTINGS, ...s, ...early.current };
+        setSettings(merged);
+        if (Object.keys(early.current).length) kvSet('settings', merged).catch(() => {});
+      })
       .catch(() => {})
-      .finally(() => setLoaded(true));
+      .finally(() => {
+        loadedRef.current = true;
+        setLoaded(true);
+      });
   }, []);
   useEffect(() => {
     const root = document.documentElement;
@@ -74,9 +85,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     else root.setAttribute('data-theme', settings.theme);
   }, [settings.theme]);
   const update = useCallback((patch: Partial<Settings>) => {
+    if (!loadedRef.current) early.current = { ...early.current, ...patch };
     setSettings((cur) => {
       const next = { ...cur, ...patch };
-      kvSet('settings', next).catch(() => {});
+      if (loadedRef.current) kvSet('settings', next).catch(() => {});
       return next;
     });
   }, []);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { exportAll, kvSet } from '../storage/db';
-import { backupManager, externalSupported, previewRestore, BACKUP_FILE, type RestorePreview } from '../storage/backup';
+import { backupManager, externalOpenSupported, externalSupported, previewRestore, BACKUP_FILE, type RestorePreview } from '../storage/backup';
 import { answers, backupHealth, relTime, useBackupState } from '../storage/useBackup';
 import { loadDataset } from '../data/dataset';
 import { reapplyAllCorrections } from '../learning/corrections';
@@ -41,6 +41,28 @@ export function BackupPanel() {
       setMsg('Sicherung geteilt – z. B. in Google Drive oder „Dateien“ ablegen.');
     } catch {
       /* abgebrochen */
+    }
+  };
+  /** Vorhandene (z. B. früher manuell gespeicherte) Sicherungsdatei übernehmen und ab jetzt automatisch aktualisieren */
+  const linkExisting = async () => {
+    try {
+      setBusy(true);
+      const r = await backupManager.linkExistingExternal();
+      if (!r) return;
+      setMsg(
+        `„${r.name}“ ist verknüpft und wird ab jetzt nach jeder Änderung automatisch aktualisiert.${r.merged ? ` ${r.merged === 1 ? '1 Antwort' : `${r.merged} Antworten`} aus der Datei wurden übernommen.` : ''} Eine Kopie des bisherigen Datei-Inhalts liegt auf dem Gerät (Wiederherstellen …).`,
+      );
+      if (r.merged) {
+        try {
+          await reapplyAllCorrections(await loadDataset());
+        } catch {
+          /* Korrekturen werden bei Bedarf erneut angewendet */
+        }
+      }
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setMsg(`Die Datei konnte nicht verknüpft werden: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
     }
   };
   const choose = async () => {
@@ -116,9 +138,14 @@ export function BackupPanel() {
         <dd>{s.manualAt ? `zuletzt ${relTime(s.manualAt)}` : 'noch nie'}</dd>
       </dl>
       <div className="row wrap">
+        {externalOpenSupported() && !s.external.name && (
+          <button type="button" className="btn primary" onClick={linkExisting} disabled={busy} data-testid="backup-link-existing">
+            Vorhandene Sicherungsdatei verknüpfen
+          </button>
+        )}
         {externalSupported() && !s.external.name && (
-          <button type="button" className="btn primary" onClick={choose} disabled={busy} data-testid="backup-choose">
-            Sicherungsdatei wählen
+          <button type="button" className="btn" onClick={choose} disabled={busy} data-testid="backup-choose">
+            Neue Sicherungsdatei anlegen
           </button>
         )}
         {externalSupported() && s.external.name && s.external.permission !== 'granted' && (
@@ -149,7 +176,7 @@ export function BackupPanel() {
         )}
       </div>
       <p className="muted small">
-        So funktioniert es: Nach jeder Änderung (spätestens nach einer Minute) wird der vollständige Lernstand automatisch auf dem Gerät gesichert und – falls eingerichtet – in die gewählte Datei geschrieben (immer dieselbe Datei, sie wird überschrieben). Ein abgebrochener Schreibvorgang lässt die vorherige Sicherung unverändert. Die Gerätesicherung liegt im Speicher des Browsers: Beim Löschen der Website-Daten geht sie mit verloren – deshalb zusätzlich eine Datei außerhalb des Browsers (z. B. in OneDrive/Google-Drive-Ordner) wählen oder regelmäßig teilen.
+        So funktioniert es: Nach jeder Änderung (spätestens nach einer Minute) wird der vollständige Lernstand automatisch auf dem Gerät gesichert und – falls eingerichtet – in die gewählte Datei geschrieben (immer dieselbe Datei, sie wird überschrieben). Hast du schon eine Sicherungsdatei (z. B. früher heruntergeladen), wähle „Vorhandene Sicherungsdatei verknüpfen“: Was nur in der Datei steht, wird übernommen, und die Datei wird ab dann automatisch aktuell gehalten (alte Formate werden erkannt). Ein abgebrochener Schreibvorgang lässt die vorherige Sicherung unverändert. Die Gerätesicherung liegt im Speicher des Browsers: Beim Löschen der Website-Daten geht sie mit verloren – deshalb zusätzlich eine Datei außerhalb des Browsers (z. B. in OneDrive/Google-Drive-Ordner) wählen oder regelmäßig teilen.
         {persisted !== null && ` Dauerhafte Speicherung: ${persisted ? 'aktiv' : 'vom Browser nicht zugesagt'}.`}
       </p>
       {restoring && <RestoreDialog onClose={() => setRestoring(false)} />}
@@ -168,9 +195,11 @@ export function RestoreDialog({ onClose }: { onClose: () => void }) {
   const [confirmLoss, setConfirmLoss] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [beforeAvail, setBeforeAvail] = useState(false);
+  const [linkAvail, setLinkAvail] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
     backupManager.readInternal('beforeRestore').then((t) => setBeforeAvail(!!t));
+    backupManager.readInternal('beforeLink').then((t) => setLinkAvail(!!t));
   }, []);
 
   const sources: Source[] = [
@@ -178,6 +207,7 @@ export function RestoreDialog({ onClose }: { onClose: () => void }) {
     ...(s.internal.supported !== false ? [{ label: `Gerätesicherung${s.internal.at ? ` (${relTime(s.internal.at)})` : ''}`, load: () => backupManager.readInternal('current'), testId: 'src-internal' }] : []),
     ...(s.internal.supported !== false ? [{ label: 'Vorherige Gerätesicherung', load: () => backupManager.readInternal('prev'), testId: 'src-prev' }] : []),
     ...(beforeAvail ? [{ label: 'Stand vor der letzten Wiederherstellung/Löschung', load: () => backupManager.readInternal('beforeRestore'), testId: 'src-before' }] : []),
+    ...(linkAvail ? [{ label: 'Inhalt der Sicherungsdatei vor der Verknüpfung', load: () => backupManager.readInternal('beforeLink'), testId: 'src-before-link' }] : []),
   ];
   const load = async (getText: () => Promise<string | null>) => {
     setErr(null);

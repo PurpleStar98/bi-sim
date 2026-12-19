@@ -1,4 +1,8 @@
+import { useEffect } from 'react';
 import { useStepState } from './StepMemory';
+import { persistAnswer, withKey } from '../learning/answerQueue';
+import type { AnswerArgs } from '../learning/service';
+import type { LearnItem } from '../learning/srs';
 
 export type SubStatus = 'open' | 'answered' | 'ok' | 'warn' | 'bad';
 export type SeriesMode = 'sofort' | 'ende';
@@ -32,6 +36,40 @@ export function useSeries<E extends object>(n: number, mode: SeriesMode) {
     setIdx(nx);
   };
   return { idx, frontier, entries, patch, go, advance, evaluated, setEvaluated, mode, n, isLast: idx >= n - 1, setEntries };
+}
+
+/** Felder einer Unteraufgabe für das Speichern im Hintergrund */
+export interface SaveFields {
+  /** noch nicht bestätigte Speicherung (wird nach einer Unterbrechung nachgetragen) */
+  save?: AnswerArgs;
+  saved?: boolean;
+  saveFailed?: boolean;
+}
+
+/**
+ * Speichern ohne Warten: Die Rückmeldung erscheint sofort, die Antwort wird im Hintergrund verbuchen (mit
+ * Wiederholung und Antwortschlüssel). Bis zur Bestätigung liegt sie im Serienstand – wird das Training
+ * unterbrochen, wird sie beim Fortsetzen nachgetragen (ohne Doppelwertung).
+ */
+export function useAnswerSaver<E extends SaveFields>(series: { entries: E[]; patch: (i: number, p: Partial<E>) => void }) {
+  const run = (i: number, a: AnswerArgs, extra?: (item: LearnItem) => Partial<E>) => {
+    persistAnswer(a, {
+      onSaved: (item) => series.patch(i, { save: undefined, saved: true, saveFailed: false, ...(extra?.(item) ?? {}) } as Partial<E>),
+      onFailed: () => series.patch(i, { saveFailed: true } as Partial<E>),
+    });
+  };
+  useEffect(() => {
+    series.entries.forEach((e, i) => {
+      if (e?.save && !e.saved) run(i, e.save);
+    });
+    // nur beim Start (Wiederaufnahme)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (i: number, args: AnswerArgs, extra?: (item: LearnItem) => Partial<E>) => {
+    const a = withKey(args);
+    series.patch(i, { save: a, saved: false } as Partial<E>);
+    run(i, a, extra);
+  };
 }
 
 /** Kompakte, nummerierte Navigation (‹ 1 2 3 … ›); noch nicht erreichte Aufgaben sind gesperrt */

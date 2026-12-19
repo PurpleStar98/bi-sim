@@ -4,7 +4,6 @@ import type { AreaFilter } from '../data/areas';
 import { bboxOf, formatDistance, haversine, type LngLat } from '../geo/geo';
 import { scoreFromDistance } from '../learning/quiz';
 import { namesMatch, scoreNames } from '../learning/names';
-import { recordAnswer } from '../learning/service';
 import { useSessionLog, type RunSummary } from '../learning/session';
 import { compareNames, comparisonText, locateInput, type NameComparison } from '../learning/streetMatch';
 import { tipsEliminate, tipsLocate, tipsNameIntersection, tipsNameStreet, type Tip } from '../learning/tips';
@@ -17,7 +16,8 @@ import { OrientationBar } from '../components/ui';
 import { NameInput } from '../components/NameInput';
 import { choiceLenClass, UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
-import { SubtaskNav, toneOfScore, useSeries, type SubStatus } from '../components/SubtaskNav';
+import { SubtaskNav, toneOfScore, useAnswerSaver, useSeries, type SaveFields, type SubStatus } from '../components/SubtaskNav';
+import { logError } from '../storage/errorLog';
 import { useAnswerKey, useStepState } from '../components/StepMemory';
 import { DontKnow, type GiveUp } from '../components/DontKnow';
 import { useKnownLabels } from '../map/useKnownLabels';
@@ -42,7 +42,7 @@ interface Result {
   wrongStreets?: number[];
   giveUp?: GiveUp;
 }
-interface Entry {
+interface Entry extends SaveFields {
   chosen?: number;
   multi?: number[];
   inputs?: string[];
@@ -74,6 +74,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
   const [handle, setHandle] = useState<MapHandle | null>(null);
   const [pendingChoice, setPendingChoice] = useState<number | null>(null);
   const pendingCtl = useDelayedCommit();
+  const saveAnswer = useAnswerSaver(series);
   const task = tasks[idx];
   const entry = entries[idx] ?? {};
   const res = entry.res;
@@ -231,22 +232,31 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
     return { score, nameResults, wrongInputs, cmps, wrongStreets };
   };
 
-  const evaluate = async (i: number, e: Entry, giveUp?: GiveUp) => {
+  /**
+   * Eine Aufgabe werten (genau einmal). Rückmeldung sofort, Speichern im Hintergrund (Wiederholung,
+   * Antwortschlüssel) – die Aufgabe kann nicht mehr „hängen bleiben“, wenn das Speichern stockt.
+   */
+  const evaluate = (i: number, e: Entry, giveUp?: GiveUp) => {
     const t = tasks[i];
     if (!t || entries[i]?.res || evaluating.current.has(i)) return;
     evaluating.current.add(i);
+    try {
     const base = scoreEntry(t, e, giveUp);
     const tc = makeTipsCtl(settings.tipsEnabled ? tipsFor(ds, t, area) : [], e.tipsN ?? 0, () => {});
     const final = tc.apply(base.score);
     const ms = e.ms ?? performance.now() - (shownAt.current[i] ?? performance.now());
-    await recordAnswer({
+    series.patch(i, { ...e, res: { ...base, score: final, raw: base.score } });
+    session.log(final, ms);
+    saveAnswer(i, {
       id: t.key, kind: t.kind, ref: t.key, label: t.label, district: t.district, module: 'kreuzung', score: final, dedupeKey: answerKey(`q${i}`), ms, slowMs: t.mode === 'name' ? 40000 : 20000,
       errorType: final < 0.5 ? (giveUp ?? errorTypeFor(t.type)) : undefined,
       detail: { type: t.type, ...tc.detail(base.score), ...(giveUp ? { giveUp } : {}) },
       streets: (t.subject ?? (t.mode === 'choice' ? [t.revealStreets[0], ...t.options.filter((o) => o.correct).flatMap((o) => o.streets ?? [])] : t.revealStreets)).map((k) => ds.streets[k].id),
     });
-    session.log(final, ms);
-    series.patch(i, { ...e, res: { ...base, score: final, raw: base.score } });
+    } catch (err) {
+      evaluating.current.delete(i);
+      logError('Kreuzungen & Netz: Antwort auswerten', err);
+    }
   };
 
   // Wiederaufnahme: eine gewählte, aber noch nicht gewertete Antwort (Unterbrechung genau dazwischen) abschließen –

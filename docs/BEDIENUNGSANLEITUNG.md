@@ -14,6 +14,15 @@ Die Startseite zeigt außerdem den **Sicherungsstatus** (siehe „Datensicherung
 * Ein heute **abgeschlossenes** Tagestraining wird beim erneuten Öffnen nicht noch einmal gestartet – du siehst die Zusammenfassung und kannst mit „Weiteres Training“ bewusst eine neue Runde beginnen.
 * Ein länger als 18 Stunden unterbrochenes Training wird beim nächsten Öffnen durch ein neues ersetzt (die Antworten daraus bleiben natürlich gespeichert).
 
+## Unterbrechen und Fortsetzen (alle Trainings)
+
+* **Jedes Training wird laufend gespeichert** – Straßenquiz, Kreuzungen & Netz, Nachbarstraßen, Simulation, Routen, Fokus- und Tagestraining. Nach Neuladen, geschlossenem Tab, beendeter App oder einem Wechsel in einen anderen Menüpunkt geht es genau dort weiter (Aufgabe, bereits gegebene Antworten, eingetippte Namen, Zeichnungen). Oben erscheint kurz „Fortgesetzt – nichts verloren“.
+* Die Startseite zeigt **„Laufende Trainings“** mit „Fortsetzen“; am Menüpunkt „Training“ erscheint ein Punkt.
+* **Beenden** (oben rechts im Training) schließt einen Durchgang bewusst ab – bereits gewertete Antworten bleiben gespeichert.
+* Eine gewählte Antwort wird nach der kurzen Bedenkzeit gewertet – auch dann, wenn du die Seite währenddessen verlässt oder in eine andere App wechselst. Die Rückmeldung (richtig/falsch/nicht rechtzeitig) erscheint sofort; gespeichert wird im Hintergrund. Klappt das Speichern ausnahmsweise nicht, wird die Antwort sicher zwischengelagert und automatisch nachgetragen (Hinweis oben).
+* **Neue App-Version:** Die App lädt sich nicht mehr von selbst neu. Oben erscheint „Neue Version verfügbar – Jetzt aktualisieren“; sonst wird die neue Version beim nächsten vollständigen Start aktiv.
+* Herunterziehen der Seite lädt die App nicht mehr versehentlich neu.
+
 ## Nachbarstraßen (Training → Lernen)
 
 Trainiert gezielt Straßen, die man leicht verwechselt, weil sie direkt nebeneinander liegen oder parallel verlaufen.
@@ -46,10 +55,19 @@ Schutzmechanismen:
 * Wählst du als Sicherungsdatei eine **vorhandene Sicherung** (z. B. auf einem neuen Gerät), die Antworten enthält, die hier fehlen, wird sie **nicht** überschrieben. Die App bietet an, sie zu übernehmen (Zusammenführen); erst danach wird die Datei weitergeführt.
 * Ist der aktuelle Stand plötzlich **viel kleiner** als die letzte Sicherung (z. B. Daten versehentlich weg), hält die automatische Sicherung an, statt die gute Sicherung zu überschreiben. Du entscheidest dann: wiederherstellen oder den kleineren Stand bewusst sichern.
 
+### Vorhandene Sicherungsdatei verknüpfen (empfohlen)
+
+Hast du bereits eine Sicherungsdatei (z. B. früher über „Herunterladen“ gespeichert): Einstellungen → Datensicherung → **„Vorhandene Sicherungsdatei verknüpfen“** → Datei auswählen → beim Nachfragen „Bearbeiten erlauben“. Dann:
+1. Alles, was nur in der Datei steht, wird übernommen (auch alte Dateiformate) – hier vorhandene Antworten bleiben.
+2. Eine Kopie des bisherigen Datei-Inhalts wird auf dem Gerät abgelegt („Inhalt der Sicherungsdatei vor der Verknüpfung“ unter „Wiederherstellen …“).
+3. Ab jetzt wird genau diese Datei nach jeder Änderung automatisch aktualisiert.
+
+Ist der Lernstand auf einem Gerät einmal weg, bietet die Startseite direkt **„Gerätesicherung wiederherstellen“** bzw. **„Sicherungsdatei übernehmen“** an.
+
 ### Wiederherstellen
 
 Einstellungen → Datensicherung → **„Wiederherstellen …“** → Quelle wählen (verknüpfte Datei, Gerätesicherung, vorherige Version, „Stand vor der letzten Wiederherstellung/Löschung“ oder beliebige Datei). Du siehst den Vergleich (Antworten, Lernobjekte, letzte Antwort) und wählst:
-* **Zusammenführen** (empfohlen): nichts geht verloren, doppelte Antworten werden erkannt.
+* **Zusammenführen** (empfohlen): nichts geht verloren, doppelte Antworten werden erkannt, der Wiederholungsplan wird aus allen Antworten neu berechnet; eigene Gebiete und Startpunkte werden vereinigt; die Einstellungen dieses Geräts bleiben. Ein älterer Stand überschreibt nie einen neueren.
 * **Ersetzen**: Wenn dabei Antworten verloren gingen, zeigt die App die Anzahl und verlangt eine Bestätigung. Vorher wird automatisch eine Rückfallkopie angelegt.
 
 ## Ortskenntnis-Karte (unten „Karte“)
@@ -203,3 +221,7 @@ Einstellungen → Basiskarte **„Offline-Karte“**. Dann zeigt die Karte nur d
 ## Gerät wechseln
 
 Altes Gerät: Einstellungen → Datensicherung → **Herunterladen** (oder die verknüpfte Sicherungsdatei nehmen). Neues Gerät: App öffnen → auf der Startseite „Lernstand aus einer Sicherung wiederherstellen“ → **Datei auswählen** → Zusammenführen.
+
+## Fehlerprotokoll
+
+Läuft etwas schief, erscheint oben kurz ein Hinweis, und der Fehler wird unter **Hilfe & Daten → Fehlerprotokoll** festgehalten (ohne Lerndaten). Mit „Protokoll kopieren“ lässt er sich weitergeben. Eine abgestürzte Ansicht zeigt „Erneut versuchen“ – Lernstand und laufende Trainings sind gespeichert.

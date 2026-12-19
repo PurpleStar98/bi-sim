@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { Icon } from './Icon';
-import { useDailyStatus } from '../learning/sessionStore';
+import { ErrorBoundary, SafetyBanners } from '../app/Safety';
+import { useActiveRuns } from '../learning/sessionStore';
 
 const MAIN = [
   { to: '/', label: 'Start', icon: 'home' },
@@ -26,8 +27,8 @@ export function Layout({ children }: { children: ReactNode }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const loc = useLocation();
   const moreActive = MORE.some((m) => loc.pathname.startsWith(m.to));
-  // laufendes Tagestraining: Punkt am Menüpunkt „Training“ (dort: „Tagestraining fortsetzen“)
-  const daily = useDailyStatus();
+  // laufendes Training (gespeichert): Punkt am Menüpunkt „Training“ (dort: „… fortsetzen“)
+  const daily = useActiveRuns().length > 0;
   return (
     <div className="app">
       <aside className="sidebar" aria-label="Hauptnavigation">
@@ -47,7 +48,10 @@ export function Layout({ children }: { children: ReactNode }) {
         </nav>
         <div className="sidebar-foot muted small">Kartendaten © OpenStreetMap-Mitwirkende</div>
       </aside>
-      <main className="content">{children}</main>
+      <main className="content">
+        <SafetyBanners />
+        <ErrorBoundary resetKey={loc.pathname}>{children}</ErrorBoundary>
+      </main>
       <nav className="bottom-nav" aria-label="Hauptnavigation">
         {MAIN.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.to === '/'} className={({ isActive }) => `bottom-link ${isActive || (n.to === '/trainieren' && loc.pathname === '/training') ? 'active' : ''}`} onClick={() => setMoreOpen(false)}>

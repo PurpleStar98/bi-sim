@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
 /**
  * Gedächtnis des aktuellen Trainingsschritts in einer fortsetzbaren Sitzung (Tagestraining).
@@ -22,7 +22,11 @@ export function useAnswerKey(): (sub: string | number) => string | undefined {
   return (sub) => (mem ? `${mem.key}:${sub}` : undefined);
 }
 
-/** Wie useState – in einer fortsetzbaren Sitzung mit gespeichertem Anfangswert */
+/**
+ * Wie useState – in einer fortsetzbaren Sitzung mit gespeichertem Anfangswert. Jede Änderung wird sofort (synchron)
+ * ins Gedächtnis geschrieben, nicht erst nach dem Rendern: So bleibt auch eine Antwort erhalten, die nach dem
+ * Verlassen der Seite noch gewertet wird (Ablauf der Bedenkzeit).
+ */
 export function useStepState<T>(name: string, init: T | (() => T)): [T, Dispatch<SetStateAction<T>>] {
   const mem = useContext(Ctx);
   const [v, setV] = useState<T>(() => {
@@ -30,10 +34,21 @@ export function useStepState<T>(name: string, init: T | (() => T)): [T, Dispatch
     if (m !== undefined) return m;
     return typeof init === 'function' ? (init as () => T)() : init;
   });
+  const ref = useRef(v);
+  // Anfangswert einmal festhalten (z. B. gewählter Auswertungsmodus)
   useEffect(() => {
-    mem?.set(name, v);
-  }, [mem, name, v]);
-  return [v, setV];
+    mem?.set(name, ref.current);
+  }, [mem, name]);
+  const set = useCallback(
+    (u: SetStateAction<T>) => {
+      const next = typeof u === 'function' ? (u as (p: T) => T)(ref.current) : u;
+      ref.current = next;
+      mem?.set(name, next);
+      setV(next);
+    },
+    [mem, name],
+  );
+  return [v, set];
 }
 
 /** Wie useRef – Inhalt wird beim Speichern der Sitzung mitgenommen */

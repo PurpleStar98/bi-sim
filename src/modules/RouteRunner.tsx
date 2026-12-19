@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { Dataset } from '../data/dataset';
 import { bearing, formatDistance, haversine, LocalProjection, type LngLat } from '../geo/geo';
 import { scoreFromDistance } from '../learning/quiz';
-import { recordAnswer } from '../learning/service';
+import { persistAnswer } from '../learning/answerQueue';
+import { logError } from '../storage/errorLog';
 import { useAnswerKey, useStepState } from '../components/StepMemory';
 import { useSessionLog } from '../learning/session';
 import { MapView, type MapHandle } from '../map/MapView';
@@ -147,7 +148,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
     setFound({ dist, score });
     onTargetFound?.(score);
     if (task.target.intersectionId) {
-      await recordAnswer({ id: `intersection:${task.target.intersectionId}`, kind: 'intersection', ref: `intersection:${task.target.intersectionId}`, label: task.target.label.replace(/^Kreuzung /, ''), module: 'route', score, ms: performance.now() - t0.current, slowMs: 30000, dedupeKey: answerKey('find'), errorType: score < 0.5 ? 'falsche-gegend' : undefined, detail: findTips.detail(raw) });
+      persistAnswer({ id: `intersection:${task.target.intersectionId}`, kind: 'intersection', ref: `intersection:${task.target.intersectionId}`, label: task.target.label.replace(/^Kreuzung /, ''), module: 'route', score, ms: performance.now() - t0.current, slowMs: 30000, dedupeKey: answerKey('find'), errorType: score < 0.5 ? 'falsche-gegend' : undefined, detail: findTips.detail(raw) });
     }
     t0.current = performance.now();
     if (handle) {
@@ -221,14 +222,14 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
     }
     const ms = performance.now() - t0.current;
     if (res.score !== null) {
-      await recordAnswer({
+      persistAnswer({
         id: `route:${task.id}`, kind: 'route', ref: task.id, label: `${task.start.label} → ${task.target.label}`, district: task.district ?? ds.districtOf(task.start.point) ?? undefined,
         module: 'route', score: res.score, ms, slowMs: 240000, dedupeKey: answerKey('route'), errorType: res.score < 0.5 ? (!res.reachedTarget ? 'nicht-erreicht' : res.turnIssues.length || res.onewayViolations.length ? 'route-unfahrbar' : 'umweg') : undefined,
         streets: [...new Set((res.references[0]?.steps ?? []).map((s) => ds.edges[s.edge].street).filter((x) => x >= 0))].filter((i) => (res.references[0]?.steps ?? []).reduce((a, st) => a + (ds.edges[st.edge].street === i ? ds.edges[st.edge].len : 0), 0) >= 150).map((i) => ds.streets[i].id),
         detail: { input, ratio: res.ratioLen, len: Math.round(res.user.len), ...routeTips.detail(rawScore ?? 0) },
       });
       session.log(res.score, ms);
-      await session.finish();
+      session.finish().catch((e) => logError('Trainingseinheit speichern', e, { silent: true }));
     }
     setFb(res);
     setBusy(false);

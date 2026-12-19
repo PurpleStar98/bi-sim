@@ -14,7 +14,8 @@ import { HeatPreview } from '../components/HeatPreview';
 import { StreetOfDay } from '../components/StreetOfDay';
 import { ForecastCard } from '../components/ForecastCard';
 import { BackupStatus } from '../components/BackupStatus';
-import { useDailyStatus } from '../learning/sessionStore';
+import { backupManager, externalOpenSupported, previewRestore } from '../storage/backup';
+import { RUN_INFO, runProgress, useActiveRuns } from '../learning/sessionStore';
 
 /**
  * Startseite: oben die eine Hauptaktion (Tagestraining), darunter Sicherungsstatus, Prognose und Lernstand –
@@ -25,7 +26,10 @@ export function Dashboard() {
   const { key: areaKey, area, setKey: setAreaKey, ready } = useArea(ds);
   const [raw, setRaw] = useState<{ items: LearnItem[]; attempts: Attempt[]; sessions: Session[] } | null>(null);
   const [rev, setRev] = useState(0);
-  const daily = useDailyStatus();
+  const runs = useActiveRuns();
+  const dailyRun = runs.find((r) => r.key === 'daily');
+  const daily = dailyRun ? { step: Math.max(0, dailyRun.i) + 1, total: dailyRun.steps.length } : null;
+  const others = runs.filter((r) => r.key !== 'daily');
   // bei neuen Antworten (z. B. in einem anderen Tab) neu berechnen
   useEffect(() => {
     let t: ReturnType<typeof setTimeout> | null = null;
@@ -82,12 +86,26 @@ export function Dashboard() {
           <AreaSelect ds={ds} value={areaKey} onChange={setAreaKey} />
         </div>
       </div>
-      <BackupStatus hasData={view.hasData} />
-      {!view.hasData && (
-        <p className="notice small">
-          Neu hier oder neues Gerät? <Link to="/einstellungen#backup">Lernstand aus einer Sicherung wiederherstellen</Link>
-        </p>
+      {others.length > 0 && (
+        <section className="card running-runs" data-testid="running-runs">
+          <h2>Laufende Trainings</h2>
+          <ul className="run-list">
+            {others.map((r) => (
+              <li key={r.key}>
+                <span>
+                  <strong>{RUN_INFO[r.key].title}</strong>
+                  <span className="muted small"> · {runProgress(r).text} · gespeichert</span>
+                </span>
+                <Link className="btn small-btn primary" to={RUN_INFO[r.key].path} data-testid={`run-resume-${r.key}`}>
+                  Fortsetzen
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
+      <BackupStatus hasData={view.hasData} />
+      {!view.hasData && <RecoveryHint />}
       <ForecastCard f={forecast} areaName={areaName} />
       <HeatPreview ds={ds} area={area} />
       <StreetOfDay ds={ds} area={area} />
@@ -122,5 +140,81 @@ export function Dashboard() {
         </section>
       )}
     </Page>
+  );
+}
+
+/**
+ * Kein Lernstand auf diesem Gerät: Gerätesicherung mit einem Tipp zurückholen (falls vorhanden) oder eine
+ * vorhandene Sicherungsdatei verknüpfen (übernehmen und ab jetzt automatisch aktualisieren).
+ */
+function RecoveryHint() {
+  const [dev, setDev] = useState<{ attempts: number; at: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    backupManager
+      .readInternal('current')
+      .then((t) => {
+        if (!t) return;
+        const b = JSON.parse(t) as { attempts?: unknown[]; counts?: { attempts: number }; exportedAt?: string };
+        const n = b.counts?.attempts ?? b.attempts?.length ?? 0;
+        if (n > 0) setDev({ attempts: n, at: b.exportedAt ?? '' });
+      })
+      .catch(() => {});
+  }, []);
+  const restoreDevice = async () => {
+    setBusy(true);
+    try {
+      const t = await backupManager.readInternal('current');
+      if (!t) return;
+      const p = await previewRestore(t);
+      await backupManager.restore(p.backup, 'merge');
+      location.reload();
+    } catch (e) {
+      setMsg(`Wiederherstellen nicht möglich: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const linkFile = async () => {
+    setBusy(true);
+    try {
+      const r = await backupManager.linkExistingExternal();
+      if (r) location.reload();
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setMsg(`Die Datei konnte nicht übernommen werden: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="notice small recovery" data-testid="recovery-hint">
+      {dev ? (
+        <p>
+          <strong>Auf diesem Gerät liegt eine automatische Sicherung</strong> mit {dev.attempts} Antworten{dev.at ? ` (Stand ${new Date(dev.at).toLocaleString('de-DE')})` : ''}.
+        </p>
+      ) : (
+        <p>Neu hier, neues Gerät oder Lernstand weg?</p>
+      )}
+      <div className="row wrap">
+        {dev && (
+          <button type="button" className="btn primary small-btn" disabled={busy} onClick={restoreDevice} data-testid="recovery-device">
+            Gerätesicherung wiederherstellen
+          </button>
+        )}
+        {externalOpenSupported() && (
+          <button type="button" className="btn small-btn" disabled={busy} onClick={linkFile} data-testid="recovery-link">
+            Sicherungsdatei übernehmen
+          </button>
+        )}
+        <Link to="/einstellungen#backup" className="btn small-btn">
+          Wiederherstellen …
+        </Link>
+      </div>
+      {msg && <p className="muted">{msg}</p>}
+      <p className="muted">
+        <Link to="/einstellungen#backup">Lernstand aus einer Sicherung wiederherstellen</Link>
+      </p>
+    </div>
   );
 }

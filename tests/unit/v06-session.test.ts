@@ -5,7 +5,7 @@ import { planDaily } from '../../src/learning/planner';
 import { buildKnowledge } from '../../src/stats/knowledge';
 import { dehydrate, flushSession, loadSession, rehydrate, resetSessionCache, restoreSteps, saveSession, serializeSteps, type SessionSnapshot } from '../../src/learning/sessionStore';
 import { recordAnswer } from '../../src/learning/service';
-import { allAttemptsRaw, clearAll, kvGet } from '../../src/storage/db';
+import { allAttemptsRaw, clearAll, kvGet, kvSet } from '../../src/storage/db';
 import { buildAreaFilter } from '../../src/data/areas';
 import { pickSimStart } from '../../src/tasks/routeTasks';
 
@@ -69,11 +69,21 @@ describe('Zwischenstand in der Datenbank', () => {
     const snap: SessionSnapshot = { v: 1, id: 'x1', data: ds.meta.builtAt, createdAt: 1, updatedAt: 1, status: 'laufend', areaKey: '', areaName: 'Ganz Bielefeld', goal: 'Ziel', steps: [], i: 2, results: [{ title: 'A', score: 0.5 }], stepState: { 'series.idx': 3 } };
     saveSession(snap);
     await flushSession();
-    expect((await kvGet<SessionSnapshot | null>('dailySession', null))?.i).toBe(2);
+    expect((await kvGet<SessionSnapshot | null>('run:daily', null))?.i).toBe(2);
     resetSessionCache(); // wie ein Neuladen der App
     const back = await loadSession();
     expect(back?.status).toBe('laufend');
     expect(back?.stepState).toEqual({ 'series.idx': 3 });
     expect(back?.results).toEqual([{ title: 'A', score: 0.5 }]);
+  });
+
+  it('Zwischenstand aus v0.6 (Schlüssel „dailySession“) wird übernommen', async () => {
+    await clearAll();
+    resetSessionCache();
+    const old: SessionSnapshot = { v: 1, id: 'alt', data: ds.meta.builtAt, createdAt: 1, updatedAt: Date.now(), status: 'laufend', areaKey: '', areaName: 'Ganz Bielefeld', goal: 'Ziel', steps: [{}], i: 0, results: [], stepState: { 'series.idx': 1 } };
+    await kvSet('dailySession', old);
+    const back = await loadSession();
+    expect(back?.id).toBe('alt');
+    expect(back?.stepState).toEqual({ 'series.idx': 1 });
   });
 });

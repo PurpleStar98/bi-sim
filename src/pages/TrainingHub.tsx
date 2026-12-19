@@ -3,7 +3,7 @@ import { Page } from '../components/Layout';
 import { Icon } from '../components/Icon';
 import { useDataset } from '../data/useDataset';
 import { useArea } from '../components/AreaSelect';
-import { useDailyStatus } from '../learning/sessionStore';
+import { RUN_INFO, runProgress, useActiveRuns } from '../learning/sessionStore';
 
 interface Entry {
   to: string;
@@ -43,7 +43,8 @@ const GROUPS: { title: string; entries: Entry[] }[] = [
 export function TrainingHub() {
   const { ds } = useDataset();
   const { area } = useArea(ds);
-  const daily = useDailyStatus();
+  const runs = useActiveRuns();
+  const runFor = (to: string) => runs.find((r) => RUN_INFO[r.key].path === to);
   return (
     <Page title="Training">
       <p className="area-line small" data-testid="hub-area">
@@ -60,8 +61,8 @@ export function TrainingHub() {
                   <Icon name={e.icon} size={22} />
                 </span>
                 <span>
-                  <strong>{e.to === '/training' && daily ? `Tagestraining fortsetzen (${daily.step}/${daily.total})` : e.title}</strong>
-                  <span className="muted small hub-text">{e.to === '/training' && daily ? 'Läuft – dein Fortschritt ist gespeichert.' : e.text}</span>
+                  <strong>{runFor(e.to) ? `${e.title} fortsetzen` : e.title}</strong>
+                  <span className="muted small hub-text">{runFor(e.to) ? `Läuft – ${runProgress(runFor(e.to)!).text}. Dein Fortschritt ist gespeichert.` : e.text}</span>
                 </span>
               </Link>
             ))}

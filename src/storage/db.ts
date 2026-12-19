@@ -33,8 +33,11 @@ export interface Session {
 
 // ------------------------------------------------------------ Änderungsmeldung (für die automatische Sicherung)
 /** Gerätebezogene Schlüssel: nicht Teil des Lernstands, nicht im Backup, lösen keine Sicherung aus */
-// 'dailySession': laufendes Tagestraining (Zwischenstand) – gerätebezogen, kein Teil der Sicherung
-export const DEVICE_KV_KEYS = new Set(['backupHandle', 'backupState', 'lastBackup', 'backupDismissed', 'dailySession']);
+// 'dailySession' (bis v0.6) und 'run:*' (ab v0.7): Zwischenstände laufender Trainings – gerätebezogen,
+// kein Teil der Sicherung; 'errorLog': Fehlerprotokoll dieses Geräts
+export const DEVICE_KV_KEYS = new Set(['backupHandle', 'backupState', 'lastBackup', 'backupDismissed', 'dailySession', 'errorLog']);
+/** Gehört ein kv-Schlüssel zum Gerät (nicht zum Lernstand)? */
+export const isDeviceKey = (k: string) => DEVICE_KV_KEYS.has(k) || k.startsWith('run:');
 type WriteListener = (what: string) => void;
 const writeListeners = new Set<WriteListener>();
 /** Benachrichtigung bei jeder Änderung des Lernstands (Antworten, Lernobjekte, Einstellungen …) */
@@ -97,6 +100,36 @@ export async function addAttempt(a: Attempt) {
   await (await db()).add('attempts', a);
   notifyWrite('attempts');
 }
+/**
+ * Eine Antwort atomar verbuchen: Lernobjekt und Lernereignis in EINER Transaktion – entweder beides oder nichts
+ * (kein halber Stand nach Absturz/Neuladen). Mit `dedupeKey`: existiert bereits ein Lernereignis mit diesem
+ * Schlüssel, wird nichts geschrieben (sichere Wiederholung nach Unterbrechung).
+ */
+export async function recordAtomic(
+  itemId: string,
+  update: (cur: LearnItem | undefined) => LearnItem,
+  attempt: Attempt,
+  dedupeKey?: string,
+): Promise<{ item: LearnItem; duplicate: boolean }> {
+  const d = await db();
+  const tx = d.transaction(['items', 'attempts'], 'readwrite');
+  const items = tx.objectStore('items');
+  const atts = tx.objectStore('attempts');
+  const cur = (await items.get(itemId)) as LearnItem | undefined;
+  if (dedupeKey) {
+    const prev = (await atts.index('itemId').getAll(itemId)) as Attempt[];
+    if (prev.some((a) => (a.detail as { dedupeKey?: string } | undefined)?.dedupeKey === dedupeKey)) {
+      await tx.done;
+      return { item: cur ?? update(undefined), duplicate: true };
+    }
+  }
+  const next = update(cur);
+  await Promise.all([items.put(next), atts.add(attempt)]);
+  await tx.done;
+  notifyWrite('attempts');
+  return { item: next, duplicate: false };
+}
+
 /** Ein gespeichertes Lernereignis aktualisieren (z. B. nach einer Bildkorrektur) */
 export async function putAttempt(a: Attempt) {
   if (a.id === undefined) throw new Error('Lernereignis ohne ID');
@@ -136,7 +169,7 @@ export async function kvGet<T>(key: string, fallback: T): Promise<T> {
 }
 export async function kvSet<T>(key: string, value: T) {
   await (await db()).put('kv', value, key);
-  if (!DEVICE_KV_KEYS.has(key)) notifyWrite(`kv:${key}`);
+  if (!isDeviceKey(key)) notifyWrite(`kv:${key}`);
 }
 
 // ------------------------------------------------------------ Backup
@@ -181,7 +214,7 @@ export async function exportAll(): Promise<Backup> {
   const d = await db();
   const kvKeys = (await d.getAllKeys('kv')) as string[];
   const kv: Record<string, unknown> = {};
-  for (const k of kvKeys) if (!DEVICE_KV_KEYS.has(k)) kv[k] = await d.get('kv', k);
+  for (const k of kvKeys) if (!isDeviceKey(k)) kv[k] = await d.get('kv', k);
   const tx = d.transaction(['items', 'attempts', 'sessions'], 'readonly');
   const [items, attempts, sessions] = await Promise.all([tx.objectStore('items').getAll(), tx.objectStore('attempts').getAll(), tx.objectStore('sessions').getAll()]);
   await tx.done;
@@ -222,20 +255,43 @@ export function validateBackup(x: unknown): asserts x is Backup {
   for (const it of b.items) if (typeof it.id !== 'string' || typeof it.kind !== 'string') throw new Error('Ungültiger Lerneintrag in der Sicherung.');
 }
 
+/** Listen in kv, die beim Zusammenführen vereinigt werden (statt „aktueller Stand gewinnt“) */
+function mergeKvList(k: string, cur: unknown, inc: unknown): unknown | undefined {
+  if (!Array.isArray(cur) || !Array.isArray(inc)) return undefined;
+  const byKey = (keyOf: (x: Record<string, unknown>) => string, max?: number, sortBy?: string) => {
+    const m = new Map<string, unknown>();
+    for (const x of inc as Record<string, unknown>[]) m.set(keyOf(x), x);
+    for (const x of cur as Record<string, unknown>[]) m.set(keyOf(x), x); // aktueller Stand gewinnt
+    let out = [...m.values()] as Record<string, unknown>[];
+    if (sortBy) out.sort((a, b) => Number(a[sortBy] ?? 0) - Number(b[sortBy] ?? 0));
+    if (max) out = out.slice(-max);
+    return out;
+  };
+  if (k === 'areas' || k === 'startPoints') return byKey((x) => String(x.id));
+  if (k === 'simHistory') return byKey((x) => String(x.ts), 300, 'ts');
+  if (k === 'streetOfDay') return byKey((x) => `${x.day}|${x.area ?? ''}`, 400);
+  return undefined;
+}
+
 /**
  * Sicherung einspielen.
- * mode "replace": alles ersetzen. mode "merge": pro Lernobjekt gewinnt der zuletzt bearbeitete Stand,
- * Antworten/Einheiten werden ergänzt (Duplikate über Zeitstempel vermieden).
+ * mode "replace": alles ersetzen. mode "merge": nichts geht verloren – Antworten und Einheiten werden ergänzt
+ * (Duplikate über Zeitstempel + Lernobjekt erkannt, auch innerhalb der Sicherung), pro Lernobjekt zunächst der
+ * zuletzt bearbeitete Stand (danach aus allen Antworten neu berechnet, siehe BackupManager.restore), Gebiete,
+ * Startpunkte und Verläufe vereinigt; Einstellungen dieses Geräts bleiben erhalten.
+ * Rückgabe (merge): Lernobjekte, zu denen neue Antworten hinzukamen.
  */
-export async function importAll(input: unknown, mode: 'replace' | 'merge' = 'replace') {
+export async function importAll(input: unknown, mode: 'replace' | 'merge' = 'replace'): Promise<{ addedAttempts: number; affectedItems: string[] }> {
   validateBackup(input);
   const data = migrateBackup(input);
   const d = await db();
+  let result = { addedAttempts: 0, affectedItems: [] as string[] };
   const tx = d.transaction(['items', 'attempts', 'sessions', 'kv'], 'readwrite');
   if (mode === 'replace') {
     // gerätebezogene Angaben (z. B. verknüpfte Sicherungsdatei) bleiben erhalten
     const keep: [string, unknown][] = [];
-    for (const k of DEVICE_KV_KEYS) {
+    for (const k of (await tx.objectStore('kv').getAllKeys()) as string[]) {
+      if (!isDeviceKey(k)) continue;
       const v = await tx.objectStore('kv').get(k);
       if (v !== undefined) keep.push([k, v]);
     }
@@ -243,7 +299,7 @@ export async function importAll(input: unknown, mode: 'replace' | 'merge' = 'rep
     for (const it of data.items) await tx.objectStore('items').put(it);
     for (const a of data.attempts) await tx.objectStore('attempts').put(a);
     for (const s of data.sessions) await tx.objectStore('sessions').put(s);
-    for (const [k, v] of Object.entries(data.kv)) if (!DEVICE_KV_KEYS.has(k)) await tx.objectStore('kv').put(v, k);
+    for (const [k, v] of Object.entries(data.kv)) if (!isDeviceKey(k)) await tx.objectStore('kv').put(v, k);
     for (const [k, v] of keep) await tx.objectStore('kv').put(v, k);
   } else {
     for (const it of data.items) {
@@ -252,22 +308,46 @@ export async function importAll(input: unknown, mode: 'replace' | 'merge' = 'rep
     }
     // Schlüssel über die ursprüngliche Zuordnung: eine korrigierte Antwort (andere itemId) ist dieselbe Antwort
     const existing = new Set(((await tx.objectStore('attempts').getAll()) as Attempt[]).map(attemptKey));
-    for (const a of data.attempts) if (!existing.has(attemptKey(a))) await tx.objectStore('attempts').add(withoutId(a));
+    const affected = new Set<string>();
+    let added = 0;
+    for (const a of data.attempts) {
+      const k = attemptKey(a);
+      if (existing.has(k)) continue;
+      existing.add(k);
+      affected.add(a.itemId);
+      added++;
+      await tx.objectStore('attempts').add(withoutId(a));
+    }
+    result = { addedAttempts: added, affectedItems: [...affected] };
     const existingS = new Set(((await tx.objectStore('sessions').getAll()) as Session[]).map((s) => `${s.start}|${s.module}`));
     for (const s of data.sessions) if (!existingS.has(`${s.start}|${s.module}`)) await tx.objectStore('sessions').add(withoutId(s));
     for (const [k, v] of Object.entries(data.kv)) {
-      if (DEVICE_KV_KEYS.has(k)) continue;
+      if (isDeviceKey(k)) continue;
       const cur = await tx.objectStore('kv').get(k);
       if (k === 'imageCorrections' && Array.isArray(cur) && Array.isArray(v)) {
         // Korrekturen beider Geräte zusammenführen (je Bild gewinnt die neuere)
         const byKey = new Map<string, { key: string; updatedAt: number }>();
         for (const c of [...cur, ...v] as { key: string; updatedAt: number }[]) if (!byKey.has(c.key) || byKey.get(c.key)!.updatedAt < c.updatedAt) byKey.set(c.key, c);
         await tx.objectStore('kv').put([...byKey.values()], k);
-      } else if (!cur) await tx.objectStore('kv').put(v, k);
+      } else if (cur === undefined) await tx.objectStore('kv').put(v, k);
+      else {
+        const merged = mergeKvList(k, cur, v);
+        if (merged !== undefined) await tx.objectStore('kv').put(merged, k);
+      }
     }
   }
   await tx.done;
   notifyWrite('import');
+  return result;
+}
+
+/** Mehrere Lernobjekte in einer Transaktion schreiben */
+export async function putItems(list: LearnItem[]) {
+  if (!list.length) return;
+  const tx = (await db()).transaction('items', 'readwrite');
+  for (const it of list) await tx.store.put(it);
+  await tx.done;
+  notifyWrite('items');
 }
 
 /** Eindeutiger Schlüssel eines Lernereignisses (unabhängig von späteren Korrekturen der Zuordnung) */

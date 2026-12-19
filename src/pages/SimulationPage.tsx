@@ -12,6 +12,11 @@ import { Page } from '../components/Layout';
 import { SeriesModeField } from '../components/SeriesModeField';
 import { AreaSelect, useArea } from '../components/AreaSelect';
 import { StartSelect, useChosenStart } from '../components/StartSelect';
+import { RunFrame, useRun } from '../components/RunHost';
+import { resolveArea, useAreas } from '../data/areas';
+
+type Unit = { stage: number; avg: number; scores: Record<string, number> };
+type SimRun = { stage: number; help: Help; useSV: boolean; withRoute: boolean; areaKey: string; units: Unit[] };
 
 const LABEL: Record<string, string> = { strasse: 'Straße erkannt', naechste: 'Nächste Querstraße', abbiegen: 'Abbiegen', richtung: 'Himmelsrichtung', bezirk: 'Stadtbezirk', hauptstrasse: 'Nächste Hauptstraße', position: 'Position auf der Karte', ziel: 'Ziel auf der Karte gefunden', route: 'Route zum Ziel' };
 
@@ -25,11 +30,14 @@ export function SimulationPage() {
   const [withRoute, setWithRoute] = useState(true);
   const hasToken = /^MLY\|/.test(settings.mapillaryToken.trim());
   const [useSV, setUseSV] = useState(settings.photoSource !== 'none');
-  const [running, setRunning] = useState<{ n: number; stage: number } | null>(null);
+  const [lastStage, setLastStage] = useState<number | null>(null);
   const [result, setResult] = useState<Record<string, number> | null>(null);
   /** Einzelaufgaben-Folge (Stufe 1–3): Ergebnisse der bisherigen Aufgaben dieser Runde */
-  const [units, setUnits] = useState<{ stage: number; avg: number; scores: Record<string, number> }[]>([]);
+  const [units, setUnits] = useState<Unit[]>([]);
   const [helpSel, setHelpSel] = useState<'auto' | Help>('auto');
+  const { areas } = useAreas();
+  // laufende Simulation wird gespeichert und nach Neuladen/Rückkehr fortgesetzt (jede Einzelaufgabe ein Schritt)
+  const R = useRun<SimRun>('sim', ds);
 
   const info = useMemo(() => {
     if (!model) return null;
@@ -43,41 +51,52 @@ export function SimulationPage() {
   }, [model]);
 
   if (error) return <ErrorBox>{error}</ErrorBox>;
-  if (!ds || !info) return <Loading />;
+  if (!ds || !info || !R.loaded || !areas) return <Loading />;
   const help = helpSel === 'auto' ? info.autoHelp : helpSel;
-  if (running && !result) {
-    if (running.stage === 0) return <SimulationRunner key={running.n} ds={ds} area={area} withRoute={withRoute} useStreetView={useSV} onDone={(s) => setResult(s)} />;
-    const single = running.stage <= 3;
-    return (
-      <SimStageRunner
-        key={running.n}
-        ds={ds}
-        stage={running.stage}
-        area={area}
-        help={help}
-        useStreetView={useSV}
-        fixedStart={running.stage >= 4 ? fixedStart : null}
-        onDone={(v, s) => {
-          if (single && v !== null) setUnits((u) => [...u, { stage: running.stage, avg: v, scores: s ?? {} }]);
-          setResult(s ?? {});
-        }}
-        onNext={
-          single
-            ? (v, s) => {
-                // Einzelaufgabe abgeschlossen: direkt die nächste Aufgabe derselben Stufe
-                if (v !== null) setUnits((u) => [...u, { stage: running.stage, avg: v, scores: s ?? {} }]);
-                setRunning((r) => ({ n: (r?.n ?? 0) + 1, stage: running.stage }));
-              }
-            : undefined
-        }
-      />
-    );
-  }
   const start = (stage: number) => {
     setResult(null);
     setUnits([]);
-    setRunning((r) => ({ n: (r?.n ?? 0) + 1, stage }));
+    setLastStage(stage);
+    R.begin({ stage, help, useSV, withRoute, areaKey, units: [] }, { title: 'Orientierungssimulation', areaKey, areaName: area?.name ?? 'Ganz Bielefeld' });
   };
+  if (R.run) {
+    const p = R.run.payload;
+    const runArea = resolveArea(ds, p.areaKey, areas);
+    const finish = (s: Record<string, number> | null | undefined, unitsNow: Unit[]) => {
+      setUnits(unitsNow);
+      setLastStage(p.stage);
+      setResult(s ?? {});
+      R.end();
+    };
+    const single = p.stage >= 1 && p.stage <= 3;
+    return (
+      <RunFrame title="Orientierungssimulation" resumed={R.run.resumed} memory={R.memory} onEnd={R.end} progress={single && p.units.length ? `${p.units.length} erledigt` : undefined}>
+        {p.stage === 0 ? (
+          <SimulationRunner key={`${R.run.id}:${R.run.step}`} ds={ds} area={runArea} withRoute={p.withRoute} useStreetView={p.useSV} embedded onDone={(s) => finish(s, [])} />
+        ) : (
+          <SimStageRunner
+            key={`${R.run.id}:${R.run.step}`}
+            ds={ds}
+            stage={p.stage}
+            area={runArea}
+            help={p.help}
+            useStreetView={p.useSV}
+            fixedStart={p.stage >= 4 ? fixedStart : null}
+            embedded
+            onDone={(v, s) => finish(s, single && v !== null ? [...p.units, { stage: p.stage, avg: v, scores: s ?? {} }] : p.units)}
+            onNext={
+              single
+                ? (v, s) => {
+                    // Einzelaufgabe abgeschlossen: direkt die nächste Aufgabe derselben Stufe (eigener Zwischenstand)
+                    R.nextStep({ ...p, units: v !== null ? [...p.units, { stage: p.stage, avg: v, scores: s ?? {} }] : p.units });
+                  }
+                : undefined
+            }
+          />
+        )}
+      </RunFrame>
+    );
+  }
   return (
     <Page title="Orientierungssimulation">
       {result && (
@@ -98,9 +117,9 @@ export function SimulationPage() {
               ))}
             </tbody>
           </table>
-          {running && (
-            <button type="button" className="btn primary" onClick={() => start(running.stage)} data-testid="sim-again">
-              {running.stage <= 3 && running.stage > 0 ? 'Weitere Aufgaben dieser Stufe' : 'Gleiche Stufe nochmal'}
+          {lastStage !== null && (
+            <button type="button" className="btn primary" onClick={() => start(lastStage)} data-testid="sim-again">
+              {lastStage <= 3 && lastStage > 0 ? 'Weitere Aufgaben dieser Stufe' : 'Gleiche Stufe nochmal'}
             </button>
           )}
         </div>

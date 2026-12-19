@@ -22,10 +22,13 @@
  *  - Jede Datei trägt Prüfsumme, Zählwerte und Formatversion (Migration älterer Sicherungen).
  */
 import { allAttemptsRaw, attemptKey, clearAll, exportAll, importAll, kvGet, kvSet, migrateBackup, onDataWrite, requestPersistence, validateBackup, verifyBackup, type Backup, type BackupCounts } from './db';
+import { reconcileItems } from '../learning/service';
 
 export const BACKUP_FILE = 'bi-sim-sicherung.json';
 const PREV_FILE = 'bi-sim-sicherung.prev.json';
 const BEFORE_RESTORE_FILE = 'bi-sim-vor-wiederherstellung.json';
+/** Inhalt einer vorhandenen Sicherungsdatei vor dem ersten automatischen Überschreiben (Sicherheitskopie) */
+const BEFORE_LINK_FILE = 'bi-sim-vor-verknuepfung.json';
 const DEBOUNCE_MS = 6000;
 const MAX_WAIT_MS = 60000;
 /** Schrumpfschutz: weniger als die Hälfte der Antworten der letzten Sicherung (ab 20 Antworten) */
@@ -118,6 +121,8 @@ export function memoryTarget(): BackupTarget & { files: Map<string, string> } {
 }
 
 export const externalSupported = () => typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function';
+/** Vorhandene Datei öffnen und weiterführen (Datei-Zugriff mit Schreibrecht) */
+export const externalOpenSupported = () => typeof window !== 'undefined' && typeof window.showOpenFilePicker === 'function';
 
 async function permissionOf(h: FileSystemFileHandle, request = false): Promise<'granted' | 'prompt' | 'denied'> {
   try {
@@ -341,6 +346,44 @@ export class BackupManager {
     await this.run();
     return 'linked';
   }
+  /**
+   * Vorhandene (z. B. früher manuell gespeicherte) Sicherungsdatei verknüpfen und ab jetzt automatisch aktualisieren.
+   * Ablauf ohne Datenverlust in beide Richtungen:
+   *  1. Datei lesen und prüfen (alle Formate seit v0.3, auch ohne Prüfsumme)
+   *  2. Sicherheitskopie des alten Inhalts auf dem Gerät ablegen
+   *  3. Antworten aus der Datei, die hier fehlen, übernehmen (Zusammenführen – hier vorhandene bleiben)
+   *  4. Datei mit dem vollständigen, zusammengeführten Stand überschreiben; danach automatisch nach jeder Änderung
+   * Rückgabe: Anzahl übernommener Antworten (oder null, wenn der Browser das nicht unterstützt).
+   */
+  async linkExistingExternal(): Promise<{ merged: number; name: string } | null> {
+    if (!externalOpenSupported()) return null;
+    const [h] = await window.showOpenFilePicker!({ id: 'bi-sim-backup', multiple: false, types: [{ description: 'BI-SIM-Sicherung', accept: { 'application/json': ['.json'] } }] });
+    if (!h) return null;
+    const perm = await permissionOf(h, true);
+    if (perm !== 'granted') throw new Error('Ohne Schreibrecht kann die Datei nicht automatisch aktualisiert werden. Bitte beim Nachfragen „Bearbeiten erlauben“ wählen.');
+    const text = await (await h.getFile()).text();
+    let merged = 0;
+    if (text.trim()) {
+      const p = await previewRestore(text); // wirft bei fremden/beschädigten Dateien – dann wird nichts verändert
+      try {
+        await this.internal?.write(BEFORE_LINK_FILE, text);
+      } catch {
+        /* ohne Gerätespeicher keine Sicherheitskopie – die Datei wird trotzdem nur ergänzt, nie gekürzt */
+      }
+      if (p.onlyBackup > 0) {
+        await this.snapshotBeforeRestore();
+        const r = await importAll(p.backup, 'merge');
+        if (r.affectedItems.length) await reconcileItems(r.affectedItems);
+        merged = r.addedAttempts;
+      }
+    }
+    await kvSet('backupHandle', h);
+    this.state.external = { supported: externalSupported(), name: h.name, permission: 'granted' };
+    await this.save();
+    await this.run({ force: true });
+    return { merged, name: h.name };
+  }
+
   /** Datei mit fehlenden Antworten trotzdem überschreiben (bewusste Entscheidung) */
   async releaseHold() {
     this.state.external.hold = undefined;
@@ -397,9 +440,9 @@ export class BackupManager {
       /* ohne Gerätespeicher keine Rückfallkopie */
     }
   }
-  async readInternal(which: 'current' | 'prev' | 'beforeRestore' = 'current'): Promise<string | null> {
+  async readInternal(which: 'current' | 'prev' | 'beforeRestore' | 'beforeLink' = 'current'): Promise<string | null> {
     if (!this.internal) return null;
-    return this.internal.read(which === 'current' ? BACKUP_FILE : which === 'prev' ? PREV_FILE : BEFORE_RESTORE_FILE);
+    return this.internal.read(which === 'current' ? BACKUP_FILE : which === 'prev' ? PREV_FILE : which === 'beforeLink' ? BEFORE_LINK_FILE : BEFORE_RESTORE_FILE);
   }
   async readExternal(): Promise<{ text: string; name: string } | null> {
     const h = await this.getHandle();
@@ -411,7 +454,9 @@ export class BackupManager {
   /** Wiederherstellen: vorher Rückfallkopie, danach Sicherung neu schreiben (auch bei kleinerem Stand) */
   async restore(b: Backup, mode: 'merge' | 'replace') {
     await this.snapshotBeforeRestore();
-    await importAll(b, mode);
+    const r = await importAll(b, mode);
+    // zusammengeführte Lernobjekte aus allen Antworten neu berechnen (konsistent, unabhängig von der Reihenfolge)
+    if (mode === 'merge' && r.affectedItems.length) await reconcileItems(r.affectedItems);
     this.state.allowShrinkOnce = true;
     this.state.blocked = undefined;
     // nach dem Übernehmen prüfen, ob die verknüpfte Datei noch Antworten enthält, die fehlen
@@ -462,9 +507,9 @@ export async function previewRestore(text: string): Promise<RestorePreview> {
     exportedAt: new Date(backup.exportedAt),
     counts: backup.counts!,
     current,
-    // je Antwort gezählt – genau das, was beim Zusammenführen hinzukäme bzw. beim Ersetzen verloren ginge
+    // genau das, was beim Zusammenführen hinzukäme (eindeutige Antworten) bzw. beim Ersetzen verloren ginge
     onlyCurrent: cur.filter((a) => !bKeys.has(attemptKey(a))).length,
-    onlyBackup: backup.attempts.filter((a) => !curKeys.has(attemptKey(a))).length,
+    onlyBackup: [...bKeys].filter((k) => !curKeys.has(k)).length,
     newestCurrent: cur.length ? Math.max(...cur.map((a) => a.ts)) : null,
     newestBackup: backup.attempts.length ? Math.max(...backup.attempts.map((a) => a.ts)) : null,
   };

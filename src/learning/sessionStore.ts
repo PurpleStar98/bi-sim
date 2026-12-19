@@ -12,8 +12,8 @@
  */
 import { useEffect, useState } from 'react';
 import type { Dataset } from '../data/dataset';
-import type { AreaFilter } from '../data/areas';
-import { kvGet, kvSet } from '../storage/db';
+import { buildAreaFilter, type AreaFilter } from '../data/areas';
+import { kvGet, kvSet, onDataWrite } from '../storage/db';
 import type { Plan, PlanStep } from './planner';
 
 export type SessionStatus = 'geplant' | 'laufend' | 'abgeschlossen';
@@ -21,9 +21,29 @@ export interface StepResult {
   title: string;
   score: number | null;
 }
+/** Fortsetzbare Trainings: je Menüpunkt höchstens ein laufender Durchgang */
+export type RunKey = 'daily' | 'fokus' | 'nachbar' | 'quiz' | 'kreuzung' | 'sim' | 'route';
+export const RUN_INFO: Record<RunKey, { title: string; path: string }> = {
+  daily: { title: 'Tagestraining', path: '/training' },
+  fokus: { title: 'Fokus-Training', path: '/fokus' },
+  nachbar: { title: 'Nachbarstraßen', path: '/nachbarstrassen' },
+  quiz: { title: 'Straßenquiz', path: '/quiz' },
+  kreuzung: { title: 'Kreuzungen & Netz', path: '/kreuzung' },
+  sim: { title: 'Orientierungssimulation', path: '/simulation' },
+  route: { title: 'Routenplanung', path: '/route' },
+};
+
 export interface SessionSnapshot {
   v: 1;
   id: string;
+  /** Menüpunkt (fehlt bei Zwischenständen aus v0.6 = Tagestraining) */
+  key?: RunKey;
+  /** Inhalt eines Einzel-Durchgangs (Straßen, Aufgaben, Stufe …), Verweise als Index gespeichert */
+  payload?: unknown;
+  /** Anzahl Aufgaben des Durchgangs (für die Fortschrittsanzeige) */
+  total?: number;
+  /** Anzeigename, z. B. „Kreuzungen & Netz“ */
+  title?: string;
   /** Datenstand (ds.meta.builtAt) – Indizes gelten nur für denselben Datensatz */
   data: string;
   createdAt: number;
@@ -39,7 +59,8 @@ export interface SessionSnapshot {
   stepState: Record<string, unknown>;
 }
 
-const KEY = 'dailySession';
+const LEGACY_DAILY_KEY = 'dailySession';
+const storageKey = (k: RunKey) => `run:${k}`;
 /** Länger unterbrochene Sitzungen werden nicht mehr automatisch fortgesetzt */
 export const RESUME_MAX_MS = 18 * 3600 * 1000;
 
@@ -75,91 +96,203 @@ export function rehydrate<T = unknown>(v: unknown, ds: Dataset): T {
   return out as T;
 }
 
-/** Plan speicherbar machen (Gebiet der Schritte als Verweis auf das Gebiet der Sitzung) */
+type AreaDef = { key: string; name: string; districts: string[]; polygons: AreaFilter['polygons']; streets: string[] };
+
+/** Plan speicherbar machen; das Gebiet eines Schritts wird als Definition gespeichert (exakt wiederherstellbar) */
 export function serializeSteps(plan: Plan, ds: Dataset): unknown[] {
   return plan.steps.map((s) => {
     const { area, ...rest } = s;
-    return { ...(dehydrate(rest, ds) as object), areaRef: area ? 'session' : null };
+    const areaDef: AreaDef | null = area ? { key: area.key, name: area.name, districts: area.districts, polygons: area.polygons, streets: area.streetIds } : null;
+    return { ...(dehydrate(rest, ds) as object), areaRef: area ? 'session' : null, areaDef };
   });
 }
+/** Gegenstück: Gebiet der Sitzung wiederverwenden, sonst aus der gespeicherten Definition aufbauen */
 export function restoreSteps(steps: unknown[], ds: Dataset, area: AreaFilter | null): PlanStep[] {
   return steps.map((x) => {
-    const { areaRef, ...rest } = rehydrate<PlanStep & { areaRef?: string | null }>(x, ds);
-    return { ...rest, area: areaRef === 'session' ? area : undefined };
+    const { areaRef, areaDef, ...rest } = rehydrate<PlanStep & { areaRef?: string | null; areaDef?: AreaDef | null }>(x, ds);
+    let a: AreaFilter | null | undefined;
+    if (areaDef) a = area && area.key === areaDef.key ? area : buildAreaFilter(ds, { name: areaDef.name, districts: areaDef.districts, polygons: areaDef.polygons, streets: areaDef.streets }, areaDef.key);
+    else a = areaRef === 'session' ? area : undefined;
+    return { ...rest, area: a };
   });
 }
 
 // ------------------------------------------------------------ Speichern (entprellt, beim Verlassen sofort)
 
-let current: SessionSnapshot | null | undefined; // undefined = noch nicht geladen
-let pending = false;
+// Je Menüpunkt: zuletzt bekannter Zwischenstand (undefined = noch nicht geladen)
+const current = new Map<RunKey, SessionSnapshot | null>();
+const pendingKeys = new Set<RunKey>();
 let timer: ReturnType<typeof setTimeout> | null = null;
-const listeners = new Set<(s: SessionSnapshot | null) => void>();
-let loading: Promise<SessionSnapshot | null> | null = null;
+const listeners = new Set<() => void>();
+const loading = new Map<RunKey, Promise<SessionSnapshot | null>>();
 
-export function loadSession(): Promise<SessionSnapshot | null> {
-  if (current !== undefined) return Promise.resolve(current);
-  loading ??= kvGet<SessionSnapshot | null>(KEY, null).then((s) => {
-    if (current === undefined) current = s && s.v === 1 ? s : null;
-    emit();
-    return current;
-  });
-  return loading;
-}
 function emit() {
-  for (const l of listeners) l(current ?? null);
+  for (const l of listeners) l();
 }
-export async function flushSession() {
+
+/*
+ * Spiegel im localStorage: wird bei jeder Änderung SYNCHRON geschrieben. Ein Schreiben in IndexedDB ist asynchron
+ * und kann beim Neuladen/Schließen genau in diesem Moment abgebrochen werden – der Spiegel nicht. Beim Laden gilt
+ * der neuere der beiden Stände. (Nur Zwischenstände laufender Trainings; der Lernstand selbst liegt in IndexedDB.)
+ */
+const mirrorKey = (k: RunKey) => `bisim-run:${k}`;
+type Mirror = SessionSnapshot | { ended: true; updatedAt: number };
+/** s = null: Durchgang beendet – als Markierung gespeichert, damit ein älterer Stand in IndexedDB nicht zurückkommt */
+function mirrorWrite(k: RunKey, s: SessionSnapshot | null, remove = false) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (remove) localStorage.removeItem(mirrorKey(k));
+    else localStorage.setItem(mirrorKey(k), JSON.stringify(s ?? { ended: true, updatedAt: Date.now() }));
+  } catch {
+    /* Speicher voll/gesperrt – IndexedDB bleibt maßgeblich */
+  }
+}
+function mirrorRead(k: RunKey): Mirror | undefined {
+  try {
+    if (typeof localStorage === 'undefined') return undefined;
+    const raw = localStorage.getItem(mirrorKey(k));
+    return raw ? (JSON.parse(raw) as Mirror) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Zwischenstand eines Menüpunkts laden (zwischengespeichert) */
+export function loadRun(key: RunKey): Promise<SessionSnapshot | null> {
+  if (current.has(key)) return Promise.resolve(current.get(key) ?? null);
+  let p = loading.get(key);
+  if (!p) {
+    p = (async () => {
+      let s = await kvGet<SessionSnapshot | null>(storageKey(key), null);
+      // Übernahme aus v0.6: Tagestraining lag unter 'dailySession'
+      if (!s && key === 'daily') s = await kvGet<SessionSnapshot | null>(LEGACY_DAILY_KEY, null);
+      // neuerer Stand aus dem synchronen Spiegel (z. B. Neuladen direkt nach einer Antwort)
+      const m = mirrorRead(key);
+      if (m && 'ended' in m) {
+        if (!s || m.updatedAt >= s.updatedAt) s = null;
+      } else if (m && (!s || m.updatedAt > s.updatedAt)) s = m;
+      if (!current.has(key)) current.set(key, s && s.v === 1 ? { ...s, key } : null);
+      emit();
+      return current.get(key) ?? null;
+    })().catch(() => {
+      if (!current.has(key)) current.set(key, null);
+      return null;
+    });
+    loading.set(key, p);
+  }
+  return p;
+}
+
+/** Alle ausstehenden Zwischenstände schreiben */
+export async function flushRuns() {
   if (timer) clearTimeout(timer);
   timer = null;
-  if (!pending) return;
-  pending = false;
-  await kvSet(KEY, current ?? null);
+  const keys = [...pendingKeys];
+  pendingKeys.clear();
+  await Promise.all(
+    keys.map(async (k) => {
+      const v = current.get(k) ?? null;
+      await kvSet(storageKey(k), v);
+      if (k === 'daily') await kvSet(LEGACY_DAILY_KEY, null); // alten Schlüssel nicht mehr verwenden
+    }),
+  );
 }
-/** Zwischenstand übernehmen; geschrieben wird kurz danach (oder sofort) */
-export function saveSession(s: SessionSnapshot | null, immediate = false) {
-  current = s ? { ...s, updatedAt: Date.now() } : null;
-  pending = true;
+
+/** Zwischenstand übernehmen; geschrieben wird kurz danach (oder sofort). null = Durchgang beendet */
+export function saveRun(key: RunKey, s: SessionSnapshot | null, immediate = false) {
+  const next = s ? { ...s, key, updatedAt: Date.now() } : null;
+  current.set(key, next);
+  mirrorWrite(key, next);
+  pendingKeys.add(key);
   emit();
   if (immediate) {
-    flushSession();
+    flushRuns().catch(() => {});
     return;
   }
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
-    flushSession();
+    flushRuns().catch(() => {});
   }, 300);
 }
+
+// Tagestraining (bisherige Schnittstelle)
+export const loadSession = () => loadRun('daily');
+export const saveSession = (s: SessionSnapshot | null, immediate = false) => saveRun('daily', s, immediate);
+export const flushSession = flushRuns;
+
 export function newSessionId() {
   return Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
 }
+// „Alles löschen“: auch laufende Durchgänge im Speicher verwerfen – ein noch ausstehendes Schreiben darf sie nicht
+// nach dem Löschen wieder anlegen
+onDataWrite((what) => {
+  if (what !== 'clear') return;
+  if (timer) clearTimeout(timer);
+  timer = null;
+  pendingKeys.clear();
+  for (const k of Object.keys(RUN_INFO) as RunKey[]) {
+    current.set(k, null);
+    mirrorWrite(k, null, true);
+  }
+  emit();
+});
+
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flushSession();
+    if (document.visibilityState === 'hidden') flushRuns().catch(() => {});
   });
   window.addEventListener('pagehide', () => {
-    flushSession();
+    flushRuns().catch(() => {});
   });
 }
 /** nur für Tests */
 export function resetSessionCache() {
-  current = undefined;
-  loading = null;
-  pending = false;
+  for (const k of Object.keys(RUN_INFO) as RunKey[]) mirrorWrite(k, null, true);
+  current.clear();
+  loading.clear();
+  pendingKeys.clear();
   if (timer) clearTimeout(timer);
   timer = null;
 }
 
-/** Laufendes Tagestraining (für Startseite, Trainingsübersicht und Navigation) */
-export function useDailyStatus(): { step: number; total: number; status: SessionStatus } | null {
-  const [s, setS] = useState<SessionSnapshot | null>(current ?? null);
+/** Ist ein Zwischenstand ein fortsetzbarer, laufender Durchgang? */
+export function isActiveRun(s: SessionSnapshot | null | undefined, now = Date.now()): s is SessionSnapshot {
+  return !!s && s.status === 'laufend' && now - s.updatedAt < RESUME_MAX_MS;
+}
+
+/** Fortschritt eines laufenden Durchgangs als kurzer Text */
+export function runProgress(s: SessionSnapshot): { done: number; total: number; text: string } {
+  if (s.steps?.length) return { done: Math.max(0, s.i), total: s.steps.length, text: `Schritt ${Math.max(0, s.i) + 1} von ${s.steps.length}` };
+  const entries = (s.stepState?.['series.entries'] as { res?: unknown }[] | undefined) ?? [];
+  const total = s.total ?? entries.length;
+  const idx = (s.stepState?.['series.idx'] as number | undefined) ?? 0;
+  const done = entries.filter((e) => e && e.res).length;
+  return { done, total, text: total ? `Aufgabe ${Math.min(total, idx + 1)} von ${total}` : 'läuft' };
+}
+
+/** Alle laufenden Durchgänge (für Startseite und Navigation) */
+export function useActiveRuns(): (SessionSnapshot & { key: RunKey })[] {
+  const [, force] = useState(0);
   useEffect(() => {
-    listeners.add(setS);
-    loadSession().then(setS);
+    const l = () => force((x) => x + 1);
+    listeners.add(l);
+    for (const k of Object.keys(RUN_INFO) as RunKey[]) loadRun(k);
     return () => {
-      listeners.delete(setS);
+      listeners.delete(l);
     };
   }, []);
-  if (!s || s.status !== 'laufend' || Date.now() - s.updatedAt > RESUME_MAX_MS) return null;
+  const now = Date.now();
+  return (Object.keys(RUN_INFO) as RunKey[])
+    .map((k) => current.get(k))
+    .filter((s): s is SessionSnapshot => isActiveRun(s, now))
+    .map((s) => ({ ...s, key: s.key ?? 'daily' }))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** Laufendes Tagestraining (für Startseite, Trainingsübersicht und Navigation) */
+export function useDailyStatus(): { step: number; total: number; status: SessionStatus } | null {
+  const runs = useActiveRuns();
+  const s = runs.find((r) => r.key === 'daily');
+  if (!s) return null;
   return { step: Math.max(0, s.i) + 1, total: s.steps.length, status: s.status };
 }

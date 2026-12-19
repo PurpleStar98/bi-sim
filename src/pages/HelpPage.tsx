@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { useDataset } from '../data/useDataset';
+import { clearErrorLog, readErrorLog, type ErrorEntry } from '../storage/errorLog';
 import { Card, Loading } from '../components/ui';
 import { Page } from '../components/Layout';
 
@@ -22,7 +24,8 @@ export function HelpPage() {
           <li><strong>Tipps</strong> (💡): gestufte Hilfen je Aufgabe, jeder Tipp kostet 10–25 % (höchstens 50 %). Mit Tipp gelöst zählt nicht als „gefestigt“.</li>
           <li><strong>Zurückblättern</strong>: ‹ 1 2 3 › über der Frage. Bei „Auswertung am Ende“ (Start-Einstellungen) bleiben Antworten bis zur Auswertung änderbar.</li>
           <li><strong>Straßenfoto falsch zugeordnet?</strong> Nach der Aufgabe „Korrigieren“ oder unter Einstellungen → „Straßenfotos prüfen“.</li>
-          <li><strong>Datensicherung</strong>: automatisch nach jeder Änderung auf dem Gerät; zusätzlich in eine selbst gewählte Datei (Einstellungen → Datensicherung → „Sicherungsdatei wählen“), die immer überschrieben wird. Der Status steht auf der Startseite. Wiederherstellen: Einstellungen → Datensicherung → „Wiederherstellen …“.</li>
+          <li><strong>Unterbrechen</strong>: Jedes Training wird laufend gespeichert und nach Neuladen, geschlossenem Tab oder Menüwechsel an derselben Stelle fortgesetzt („Laufende Trainings“ auf der Startseite). „Beenden“ schließt einen Durchgang bewusst ab. Neue App-Versionen werden angeboten statt die App neu zu laden.</li>
+          <li><strong>Datensicherung</strong>: automatisch nach jeder Änderung auf dem Gerät; zusätzlich in eine selbst gewählte Datei (Einstellungen → Datensicherung → „Sicherungsdatei wählen“), die immer überschrieben wird. Der Status steht auf der Startseite. Eine vorhandene (alte) Sicherungsdatei lässt sich verknüpfen: ihr Inhalt wird übernommen, danach wird sie automatisch aktualisiert. Wiederherstellen: Einstellungen → Datensicherung → „Wiederherstellen …“.</li>
           <li><strong>Lernprognose</strong> (Startseite): wann alle Straßen des Trainingsgebiets gefestigt sind – aus deinem Netto-Lerntempo der letzten 14 Tage, mit Spanne. Bei zu wenig Daten steht dort ehrlich, was noch fehlt.</li>
         </ol>
       </Card>
@@ -72,7 +75,71 @@ export function HelpPage() {
           <li>Kleinere Stadtteile sind in OSM für Bielefeld nicht flächendeckend erfasst. Eigene Gebiete (z. B. dein Alltagsgebiet) lassen sich unter „Trainingsgebiete“ aus Bezirken und gezeichneten Umrissen zusammenstellen.</li>
         </ul>
       </Card>
-      <p className="muted small">BI-SIM ist ein persönliches Trainingsprojekt und verwendet ausschließlich öffentlich verfügbare Daten.</p>
+      <ErrorLogCard />
+      <p className="muted small">BI-SIM ist ein persönliches Trainingsprojekt und verwendet ausschließlich öffentlich verfügbare Daten. Version {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '–'}.</p>
     </Page>
+  );
+}
+
+/** Fehlerprotokoll dieses Geräts (ohne Lerndaten) – zum Nachvollziehen und Weitergeben */
+function ErrorLogCard() {
+  const [list, setList] = useState<ErrorEntry[] | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    readErrorLog().then(setList).catch(() => setList([]));
+  }, []);
+  const text = (list ?? [])
+    .map((e) => `${new Date(e.ts).toLocaleString('de-DE')} · v${e.app ?? '?'} · ${e.url ?? ''}\n${e.where}: ${e.message}${e.stack ? `\n${e.stack}` : ''}`)
+    .join('\n\n');
+  return (
+    <Card title="Fehlerprotokoll">
+      {list === null ? (
+        <Loading />
+      ) : list.length === 0 ? (
+        <p className="muted small" data-testid="error-log-empty">
+          Keine Fehler protokolliert.
+        </p>
+      ) : (
+        <>
+          <p className="muted small">
+            {list.length} Einträge auf diesem Gerät (ohne Lerndaten). Bei Problemen kannst du das Protokoll kopieren und weitergeben.
+          </p>
+          <pre className="error-log" data-testid="error-log">
+            {[...list]
+              .reverse()
+              .slice(0, 10)
+              .map((e) => `${new Date(e.ts).toLocaleString('de-DE')} – ${e.where}: ${e.message}`)
+              .join('\n')}
+          </pre>
+          <div className="row wrap">
+            <button
+              type="button"
+              className="btn"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(text);
+                  setMsg('Kopiert.');
+                } catch {
+                  setMsg('Kopieren nicht möglich – bitte den Text oben markieren.');
+                }
+              }}
+            >
+              Protokoll kopieren
+            </button>
+            <button
+              type="button"
+              className="link-btn small"
+              onClick={async () => {
+                await clearErrorLog();
+                setList([]);
+              }}
+            >
+              Leeren
+            </button>
+          </div>
+          {msg && <p className="muted small">{msg}</p>}
+        </>
+      )}
+    </Card>
   );
 }

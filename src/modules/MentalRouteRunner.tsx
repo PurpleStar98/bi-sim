@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset } from '../data/dataset';
 import { formatDistance } from '../geo/geo';
-import { recordAnswer } from '../learning/service';
+import { persistAnswer } from '../learning/answerQueue';
+import { logError } from '../storage/errorLog';
 import { useSessionLog } from '../learning/session';
 import { MapView, type MapHandle } from '../map/MapView';
 import { describeRoute, evaluateRoute, formatDuration, type RouteFeedback } from '../routing/evaluate';
@@ -72,13 +73,13 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
     const ms = performance.now() - t0.current;
     if (score !== null) {
       const ids = seq.map((n) => ds.byStreetName.get(n)?.[0]?.id).filter((x): x is string => !!x);
-      await recordAnswer({
+      persistAnswer({
         id: `route:${task.id}`, kind: 'route', ref: task.id, label: `${task.start.label} → ${task.target.label}`, module: 'route', score, ms, slowMs: 300000, dedupeKey: answerKey('mental'),
         errorType: seqRes.breaks.length || seqRes.coverage < 0.6 ? 'zusammenhang' : fb?.turnIssues.length || fb?.onewayViolations.length ? 'route-unfahrbar' : 'umweg',
         detail: { input: 'mental', sequence: seq, coverage: seqRes.coverage, ...(startStreet ? { startStreet, startStreetKept: prefilled } : {}), ...tips.detail(raw ?? 0) }, streets: ids,
       });
       session.log(score, ms);
-      await session.finish();
+      session.finish().catch((e) => logError('Trainingseinheit speichern', e, { silent: true }));
     }
     setResult({ seqRes, fb, score });
   };

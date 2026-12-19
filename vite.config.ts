@@ -10,7 +10,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 'prompt': neue Version wartet, bis der Nutzer sie annimmt (oder die App neu startet) – kein Neuladen mitten im Training
+      registerType: 'prompt',
       includeAssets: ['favicon.svg', 'icons/*.png'],
       manifest: {
         name: 'BI-SIM – Bielefeld Orientation Simulator',

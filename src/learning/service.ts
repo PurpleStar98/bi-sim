@@ -1,8 +1,8 @@
 /** Verbindet Lernlogik und Speicherung: Antwort verbuchen, Lernstand laden. */
-import { addAttempt, allItems, attemptsForItem, getItem, putItem, type Attempt } from '../storage/db';
+import { allAttemptsRaw, allItems, putItems, recordAtomic, type Attempt } from '../storage/db';
 import { newItem, review, type ItemKind, type LearnItem } from './srs';
 
-export async function recordAnswer(args: {
+export interface AnswerArgs {
   id: string;
   kind: ItemKind;
   ref: string;
@@ -17,20 +17,18 @@ export async function recordAnswer(args: {
   /** IDs der betroffenen Straßen (für Heatmap und Fehleranalyse) */
   streets?: string[];
   /**
-   * Eindeutiger Schlüssel der Antwort innerhalb einer fortsetzbaren Sitzung (z. B. Tagestraining).
-   * Ist eine Antwort mit diesem Schlüssel schon gespeichert, wird sie nicht erneut verbucht – so entstehen
-   * nach einer Unterbrechung und Wiederaufnahme keine doppelten Lernereignisse.
+   * Eindeutiger Schlüssel der Antwort (Sitzung + Schritt + Aufgabe). Ist eine Antwort mit diesem Schlüssel schon
+   * gespeichert, wird sie nicht erneut verbucht – so entstehen nach Unterbrechung, Wiederaufnahme oder einem
+   * erneuten Speicherversuch keine doppelten Lernereignisse.
    */
   dedupeKey?: string;
-}): Promise<LearnItem> {
-  const now = Date.now();
-  const existing = await getItem(args.id);
-  if (args.dedupeKey && (await attemptsForItem(args.id)).some((a) => (a.detail as { dedupeKey?: string } | undefined)?.dedupeKey === args.dedupeKey)) {
-    return existing ?? newItem(args.id, args.kind, args.ref, args.label, args.district, now);
-  }
-  const cur = existing ?? newItem(args.id, args.kind, args.ref, args.label, args.district, now);
-  const next = review({ ...cur, label: args.label, district: args.district ?? cur.district }, { score: args.score, ms: args.ms, slowMs: args.slowMs, errorType: args.errorType, now });
-  await putItem(next);
+  /** Zeitpunkt der Antwort (Standard: jetzt) – bleibt bei späteren Speicherversuchen gleich */
+  ts?: number;
+}
+
+/** Antwort verbuchen: Lernobjekt fortschreiben und Lernereignis speichern – atomar in einer Transaktion. */
+export async function recordAnswer(args: AnswerArgs): Promise<LearnItem> {
+  const now = args.ts ?? Date.now();
   // Zusatzinfos (optional, abwärtskompatibel): Fehlerart, Tempo-Hinweise, betroffene Straßen
   const detail: Record<string, unknown> = { ...args.detail };
   if (args.score < 0.5) detail.error = args.errorType ?? 'falsch';
@@ -39,8 +37,16 @@ export async function recordAnswer(args: {
   if (args.streets?.length) detail.streets = args.streets;
   if (args.slowMs) detail.slowMs = args.slowMs; // für eine spätere Neuberechnung des Lernstands
   if (args.dedupeKey) detail.dedupeKey = args.dedupeKey;
-  await addAttempt({ ts: now, kind: args.kind, itemId: args.id, module: args.module, score: args.score, ms: args.ms, detail, district: args.district });
-  return next;
+  const { item } = await recordAtomic(
+    args.id,
+    (existing) => {
+      const cur = existing ?? newItem(args.id, args.kind, args.ref, args.label, args.district, now);
+      return review({ ...cur, label: args.label, district: args.district ?? cur.district }, { score: args.score, ms: args.ms, slowMs: args.slowMs, errorType: args.errorType, now });
+    },
+    { ts: now, kind: args.kind, itemId: args.id, module: args.module, score: args.score, ms: args.ms, detail, district: args.district },
+    args.dedupeKey,
+  );
+  return item;
 }
 
 /** Standard-Zeitgrenze je Modul für ältere Antworten ohne gespeicherte Grenze */
@@ -61,6 +67,33 @@ export function replayItem(id: string, attempts: Attempt[], meta: { kind: ItemKi
     it = review(it, { score: a.score, ms: a.ms, slowMs: d.slowMs ?? defaultSlowMs(a.module), errorType: a.score < 0.5 ? d.error : undefined, now: a.ts });
   }
   return { ...it, label: meta.label, district: meta.district };
+}
+
+/**
+ * Lernobjekte nach dem Zusammenführen zweier Stände aus ALLEN Antworten neu berechnen (Wiederholungsplan,
+ * Trefferzahl …). Sonst bliebe je Lernobjekt nur einer der beiden Stände übrig, obwohl beide Antworten zählen.
+ */
+export async function reconcileItems(ids: string[]): Promise<number> {
+  if (!ids.length) return 0;
+  const want = new Set(ids);
+  const [attempts, items] = await Promise.all([allAttemptsRaw(), allItems()]);
+  const byItem = new Map<string, Attempt[]>();
+  for (const a of attempts) {
+    if (!want.has(a.itemId)) continue;
+    const l = byItem.get(a.itemId) ?? [];
+    l.push(a);
+    byItem.set(a.itemId, l);
+  }
+  const meta = new Map(items.map((i) => [i.id, i]));
+  const out: LearnItem[] = [];
+  for (const [id, list] of byItem) {
+    const m = meta.get(id);
+    if (!m) continue;
+    const next = replayItem(id, list, { kind: m.kind, ref: m.ref, label: m.label, district: m.district });
+    if (next) out.push(next);
+  }
+  await putItems(out);
+  return out.length;
 }
 
 export async function itemMap(kind?: ItemKind): Promise<Map<string, LearnItem>> {

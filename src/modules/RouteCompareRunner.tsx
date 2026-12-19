@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
 import { formatDistance, pointAlong, type LngLat } from '../geo/geo';
-import { recordAnswer } from '../learning/service';
+import { persistAnswer } from '../learning/answerQueue';
 import { MapView, type MapHandle } from '../map/MapView';
 import { describeRoute, formatDuration } from '../routing/evaluate';
 import { pathGeometry, plausibleRoutes, type Path } from '../routing/graph';
@@ -57,7 +57,7 @@ export function RouteCompareRunner({ ds, area, onDone, from }: { ds: Dataset; ar
   useEffect(() => {
     if (!done || !data) return;
     const score = ((answers.kurz === data.shortest ? 1 : 0) + (answers.schnell === data.fastest ? 1 : 0)) / 2;
-    recordAnswer({
+    persistAnswer({
       id: `route:${data.task.id}`, kind: 'route', ref: data.task.id, label: `${data.task.start.label} → ${data.task.target.label}`, module: 'route', score, ms: performance.now() - t0.current, slowMs: 90000,
       errorType: score < 0.5 ? 'umweg' : undefined, detail: { input: 'vergleich' },
       streets: [...new Set(data.routes.flatMap((r) => r.steps.map((s) => ds.edges[s.edge].street)).filter((x) => x >= 0))].slice(0, 30).map((i) => ds.streets[i].id),

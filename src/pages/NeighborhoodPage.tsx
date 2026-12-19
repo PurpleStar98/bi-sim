@@ -4,7 +4,10 @@ import { buildAreaFilter } from '../data/areas';
 import { AreaSelect, useArea } from '../components/AreaSelect';
 import { Page } from '../components/Layout';
 import { ErrorBox, Loading, Segmented } from '../components/ui';
-import { SessionRunner } from '../components/SessionRunner';
+import { SessionRunner, type SessionPersist } from '../components/SessionRunner';
+import { newPlanSnapshot, planFromSnapshot, planPersist } from '../components/RunHost';
+import { isActiveRun, loadRun, saveRun } from '../learning/sessionStore';
+import { logError } from '../storage/errorLog';
 import { MapView, type MapHandle } from '../map/MapView';
 import { useKnowledge } from '../stats/useKnowledge';
 import { streetEstimate } from '../stats/knowledge';
@@ -30,10 +33,20 @@ export function NeighborhoodPage() {
   const [closeness, setCloseness] = useState<Closeness>('mittel');
   const [cluster, setCluster] = useState<Cluster | null | undefined>(undefined);
   const [picking, setPicking] = useState(false);
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const [run, setRun] = useState(0);
+  // laufender (gespeicherter) Durchgang: undefined = wird geladen, null = keiner
+  const [active, setActive] = useState<{ plan: Plan; persist: SessionPersist; id: string } | null | undefined>(undefined);
   const [handle, setHandle] = useState<MapHandle | null>(null);
   const used = useRef(new Set<number>());
+  const req = useRef(0);
+
+  // Wiederaufnahme nach Neuladen/Rückkehr
+  useEffect(() => {
+    if (!ds || !ready || active !== undefined) return;
+    loadRun('nachbar').then((s) => {
+      if (isActiveRun(s) && s.data === ds.meta.builtAt && s.steps.length) setActive({ plan: planFromSnapshot(s, ds, area), persist: planPersist('nachbar', s, ds, { notice: 'Fortgesetzt – dein bisheriger Fortschritt ist erhalten.' }), id: s.id });
+      else setActive(null);
+    });
+  }, [ds, ready, area, active]);
 
   // Lernbedarf: unsichere/schwache Straßen bevorzugt als Ausgangspunkt
   const need = useMemo(() => {
@@ -47,19 +60,28 @@ export function NeighborhoodPage() {
   const compute = useCallback(
     (near?: LngLat) => {
       if (!ds || !ready || !need) return;
+      const my = ++req.current;
       setCluster(undefined);
-      // kurz verzögert, damit „Suche …“ sichtbar wird
+      // kurz verzögert, damit „Suche …“ sichtbar wird; ein späterer Aufruf macht frühere Ergebnisse ungültig
       setTimeout(() => {
-        const c = suggestCluster(ds, area, closeness, { near, need, avoid: used.current });
+        if (my !== req.current) return;
+        let c: Cluster | null = null;
+        try {
+          c = suggestCluster(ds, area, closeness, { near, need, avoid: used.current });
+        } catch (e) {
+          logError('Nachbarstraßen: Bereich suchen', e);
+        }
+        if (my !== req.current) return;
         if (c) used.current.add(c.seed.idx);
         setCluster(c);
       }, 15);
     },
     [ds, ready, area, closeness, need],
   );
+  // Bereich nur suchen, wenn die Auswahl angezeigt wird (nicht während eines laufenden Trainings)
   useEffect(() => {
-    compute();
-  }, [compute]);
+    if (active === null) compute();
+  }, [compute, active]);
 
   useEffect(() => {
     if (!handle || !ds) return;
@@ -77,31 +99,43 @@ export function NeighborhoodPage() {
     const carea = buildAreaFilter(ds, { name: `Nachbarstraßen um ${c.seed.name}`, districts: [], polygons: [], streets: c.streets.map((s) => s.id) }, `n:${c.seed.id}`);
     const f = new TaskFactory(ds).setScope(area);
     // Antwortoptionen bevorzugt aus der Gruppe, sonst die nächsten Nachbarn im Trainingsgebiet
-    const tasks = shuffle(c.streets).map((s) => f.nachbar(s, { within: c.streets, radius: r * 2 }) ?? f.nachbar(s, { radius: r })).filter((t): t is NonNullable<typeof t> => !!t);
-    setPlan({
+    const tasks = shuffle(c.streets)
+      .map((s) => {
+        try {
+          return f.nachbar(s, { within: c.streets, radius: r * 2 }) ?? f.nachbar(s, { radius: r });
+        } catch (e) {
+          logError('Nachbarstraßen: Aufgabe erzeugen', e, { silent: true });
+          return null;
+        }
+      })
+      .filter((t): t is NonNullable<typeof t> => !!t);
+    const plan: Plan = {
       goal: `Nachbarstraßen um ${c.seed.name}`,
       steps: [
         { kind: 'quiz', title: `Lage unterscheiden (${c.streets.length})`, reason: 'Finde jede Straße auf der Karte dieses kleinen Bereichs – die verwechselbaren Nachbarn liegen direkt daneben.', streets: shuffle(c.streets), area: carea, hideLabels: ids },
         ...(tasks.length ? [{ kind: 'net' as const, title: `Markierte Straße erkennen (${tasks.length})`, reason: 'Eine Straße ist markiert – zur Auswahl stehen ihre engsten Nachbarn.', tasks, area: carea, hideLabels: ids }] : []),
       ],
-    });
-    setRun((x) => x + 1);
+    };
+    // sofort als laufender Durchgang speichern (Neuladen/Verlassen kostet nichts)
+    const snap = newPlanSnapshot('nachbar', plan, ds, { title: 'Nachbarstraßen', areaKey, areaName: area?.name ?? 'Ganz Bielefeld', started: true });
+    saveRun('nachbar', snap, true);
+    setActive({ plan, persist: planPersist('nachbar', snap, ds), id: snap.id });
   };
 
   if (error) return <ErrorBox>{error}</ErrorBox>;
-  if (!ds || !ready) return <Loading />;
-  if (plan)
+  if (!ds || !ready || active === undefined) return <Loading />;
+  if (active)
     return (
       <SessionRunner
-        key={run}
+        key={active.id}
         ds={ds}
-        plan={plan}
+        plan={active.plan}
         title="Nachbarstraßen"
-        autoStart
+        persist={active.persist}
         againLabel="Weiterer Bereich"
         onAgain={() => {
-          setPlan(null);
-          compute();
+          saveRun('nachbar', null, true);
+          setActive(null);
         }}
       />
     );

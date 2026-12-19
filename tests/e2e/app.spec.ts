@@ -883,6 +883,9 @@ test('Luftbild und Straßennetz gleichzeitig sichtbar (abschaltbar)', async ({ p
     });
   await expect.poll(async () => (await state()).rendered, { timeout: 15000 }).toBeGreaterThan(0);
   expect(await state()).toMatchObject({ dop: 'visible', roads: 'visible' });
+  // laufende Runde bewusst beenden (sonst würde sie beim Zurückkehren fortgesetzt)
+  page.on('dialog', (d) => d.accept());
+  await page.getByTestId('run-end').click();
   // abschaltbar in den Einstellungen
   await page.goto('/#/einstellungen');
   await page.getByTestId('imagery-roads').uncheck();
@@ -917,4 +920,181 @@ test('Nachbarstraßen: Bereich automatisch oder per Karte, Lage unterscheiden, m
   await page.locator('.choices .choice').first().click();
   await page.getByTestId('undo-now').click();
   await expect(page.getByTestId('net-feedback')).toBeVisible();
+});
+
+// ---------------------------------------------------------------- v0.7: Zuverlässigkeit
+
+test('Kreuzungstraining: Start, Neuladen mitten in der Runde, Fortsetzen, Abschluss und erneuter Start', async ({ page }) => {
+  await page.goto('/#/kreuzung');
+  await onlyTypes(page, ['Welche Straße kreuzt?']);
+  await page.locator('label.field:has-text("Anzahl") select').selectOption('5');
+  await page.getByTestId('net-start').click();
+  await expect(page.getByTestId('net-question')).toBeVisible();
+  // Antwort 1: Bedenkzeit ablaufen lassen (kein „Jetzt werten“) – Rückmeldung muss kommen
+  await page.locator('.choices .choice').first().click();
+  await expect(page.getByTestId('net-feedback')).toBeVisible({ timeout: 8000 });
+  await page.getByTestId('net-next').click();
+  // versehentlich neu geladen – sofort danach
+  await page.reload();
+  await expect(page.getByTestId('run-notice')).toBeVisible();
+  await expect(page.getByTestId('sub-dot-0')).toHaveAttribute('aria-label', /richtig|falsch|teilweise/);
+  await expect(page.getByTestId('sub-dot-1')).toHaveAttribute('aria-current', 'step');
+  await expect.poll(() => attemptCount(page)).toBe(1);
+  for (let k = 1; k < 5; k++) {
+    await page.locator('.choices .choice').first().click();
+    await page.getByTestId('undo-now').click();
+    await expect(page.getByTestId('net-feedback')).toBeVisible();
+    await page.getByTestId('net-next').click();
+  }
+  await expect(page.getByTestId('summary')).toBeVisible();
+  await expect.poll(() => attemptCount(page)).toBe(5);
+  // erneuter Start nach Abschluss
+  await page.getByTestId('summary').getByRole('button', { name: 'Neue Runde' }).click();
+  await expect(page.getByTestId('net-question')).toBeVisible();
+  await expect(page.getByTestId('sub-dot-0')).toHaveAttribute('aria-current', 'step');
+});
+
+test('Antwort in der Bedenkzeit geht beim Verlassen nicht verloren', async ({ page }) => {
+  await page.goto('/#/kreuzung');
+  await onlyTypes(page, ['Welche Straße kreuzt?']);
+  await page.getByTestId('net-start').click();
+  await page.locator('.choices .choice').first().click();
+  await expect(page.getByTestId('undo-bar')).toBeVisible();
+  await page.goto('/#/'); // sofort weg – Bedenkzeit läuft noch
+  await expect.poll(() => attemptCount(page)).toBe(1);
+  await page.goto('/#/kreuzung');
+  await expect(page.getByTestId('net-feedback')).toBeVisible();
+});
+
+test('Straßenquiz und Startseite: laufende Runde nach Neuladen fortsetzen', async ({ page }) => {
+  await answerQuiz(page);
+  await page.getByTestId('quiz-next').click();
+  await page.waitForTimeout(500);
+  await page.reload();
+  await expect(page.getByTestId('run-notice')).toBeVisible();
+  await expect(page.getByTestId('sub-dot-1')).toHaveAttribute('aria-current', 'step');
+  await page.goto('/#/');
+  await expect(page.getByTestId('running-runs')).toContainText('Straßenquiz');
+  await page.getByTestId('run-resume-quiz').click();
+  await expect(page.getByTestId('quiz-street')).toBeVisible();
+  expect(await attemptCount(page)).toBe(1);
+});
+
+test('Nachbarstraßen: viele Aufgaben mit ablaufender Bedenkzeit, Neuladen, Abschluss, neuer Bereich', async ({ page }) => {
+  await page.goto('/#/nachbarstrassen');
+  await expect(page.getByTestId('nb-facts')).toBeVisible({ timeout: 20000 });
+  await page.getByTestId('nb-start').click();
+  // Schritt 1: Lage – Antwort per Karte, Bedenkzeit läuft ab
+  await expect(page.getByTestId('quiz-street')).toBeVisible();
+  await waitMap(page);
+  await page.waitForTimeout(1200); // Karte zoomt in den kleinen Bereich
+  const m = await mapBox(page);
+  await page.mouse.click(m.x + m.width / 2, m.y + m.height / 2);
+  await expect(page.getByTestId('quiz-feedback')).toBeVisible({ timeout: 10000 });
+  await page.reload(); // sofort – ungünstigster Fall
+  await expect(page.getByTestId('daily-notice')).toContainText('Fortgesetzt');
+  await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+  await page.getByRole('button', { name: 'Überspringen' }).click();
+  // Schritt 2: markierte Straße – jede Antwort nach Ablauf der Bedenkzeit gewertet
+  let n = 0;
+  for (;;) {
+    await expect(page.getByTestId('net-question')).toBeVisible();
+    await page.locator('.choices .choice').nth(n % 3).click();
+    await expect(page.getByTestId('net-feedback')).toBeVisible({ timeout: 8000 });
+    await expect(page.locator('.choices .choice')).toHaveCount(0);
+    n++;
+    const next = page.getByTestId('net-next');
+    const last = /Auswertung/.test((await next.textContent()) ?? '');
+    await next.click();
+    if (last) break;
+  }
+  expect(n).toBeGreaterThanOrEqual(3);
+  await expect(page.getByTestId('daily-summary')).toBeVisible();
+  await expect.poll(() => attemptCount(page)).toBe(n + 1);
+  await page.getByTestId('daily-again').click();
+  await expect(page.getByTestId('nb-facts')).toBeVisible({ timeout: 20000 });
+  await page.getByTestId('nb-start').click();
+  await expect(page.getByTestId('quiz-street')).toBeVisible();
+});
+
+test('Alte Sicherungskopie (Format 1) verknüpfen: wird übernommen und danach automatisch aktualisiert', async ({ page }) => {
+  const demo = fs.readFileSync('tests/fixtures/demo-backup.json', 'utf8');
+  await page.addInitScript((content: string) => {
+    (window as unknown as { showOpenFilePicker: () => Promise<FileSystemFileHandle[]> }).showOpenFilePicker = async () => {
+      const h = await (await navigator.storage.getDirectory()).getFileHandle('alte-kopie.json', { create: true });
+      if (!(await (await h.getFile()).text())) {
+        const w = await h.createWritable();
+        await w.write(content);
+        await w.close();
+      }
+      return [h];
+    };
+  }, demo);
+  await answerQuiz(page); // eigener, neuerer Stand: 1 Antwort
+  await page.goto('/#/einstellungen');
+  await page.getByTestId('backup-link-existing').click();
+  await expect(page.getByText(/alte-kopie\.json“ ist verknüpft/)).toBeVisible({ timeout: 20000 });
+  await expect(page.getByText(/Antworten aus der Datei wurden übernommen/)).toBeVisible();
+  await expect(page.getByTestId('backup-external')).toContainText('gesichert', { timeout: 20000 });
+  const file = await page.evaluate(async () => JSON.parse(await (await (await (await navigator.storage.getDirectory()).getFileHandle('alte-kopie.json')).getFile()).text()));
+  expect(file.version).toBe(2);
+  const db = await attemptCount(page);
+  expect(file.counts.attempts).toBe(db);
+  expect(db).toBeGreaterThan(900); // alte Antworten + die neue
+  await page.getByTestId('backup-restore').click();
+  await expect(page.getByTestId('src-before-link')).toBeVisible();
+});
+
+test('Lernstand auf dem Gerät verloren: Gerätesicherung mit einem Tipp zurückholen', async ({ page }) => {
+  await answerQuiz(page);
+  await page.goto('/#/einstellungen');
+  await expect(page.getByTestId('backup-internal')).toContainText('· 1 Antwort', { timeout: 20000 });
+  // Datenbank leeren (z. B. Browserdaten teilweise verloren), Gerätesicherung bleibt
+  await page.evaluate(
+    () =>
+      new Promise<void>((res, rej) => {
+        const r = indexedDB.open('bi-sim');
+        r.onsuccess = () => {
+          const tx = r.result.transaction(['items', 'attempts', 'sessions'], 'readwrite');
+          for (const s of ['items', 'attempts', 'sessions']) tx.objectStore(s).clear();
+          tx.oncomplete = () => {
+            r.result.close();
+            res();
+          };
+          tx.onerror = () => rej(tx.error);
+        };
+      }),
+  );
+  await page.goto('/#/');
+  await page.reload();
+  await expect(page.getByTestId('recovery-hint')).toContainText('automatische Sicherung');
+  await Promise.all([page.waitForEvent('load'), page.getByTestId('recovery-device').click()]);
+  await expect.poll(() => attemptCount(page)).toBe(1);
+});
+
+test('Durchlauf durch alle Bereiche: keine protokollierten Fehler', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  await answerQuiz(page);
+  await page.goto('/#/kreuzung');
+  await page.getByTestId('net-start').click();
+  await expect(page.getByTestId('net-question')).toBeVisible();
+  await page.goto('/#/training');
+  await page.getByTestId('plan-start').click();
+  await page.getByRole('button', { name: 'Überspringen' }).click();
+  await page.goto('/#/nachbarstrassen');
+  await expect(page.getByTestId('nb-facts')).toBeVisible({ timeout: 20000 });
+  await page.goto('/#/simulation');
+  await noPhotos(page);
+  await page.getByTestId('stage-1').click();
+  await expect(page.getByTestId('run-end')).toBeVisible();
+  await page.goto('/#/route');
+  await page.goto('/#/uebersicht');
+  await page.goto('/#/fortschritt');
+  await page.goto('/#/');
+  await expect(page.getByTestId('running-runs')).toBeVisible();
+  await page.goto('/#/hilfe');
+  await expect(page.getByTestId('error-log-empty')).toBeVisible();
+  await expect(page.getByTestId('error-toast')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
 });

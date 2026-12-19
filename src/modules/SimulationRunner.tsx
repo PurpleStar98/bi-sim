@@ -6,7 +6,9 @@ import { angleDiff, bearing, compassName, formatDistance, haversine, type LngLat
 import { angleDelta, normDeg } from '../geo/heading';
 import { canTraverse } from '../routing/graph';
 import { scoreFromDistance, shuffle } from '../learning/quiz';
-import { recordAnswer } from '../learning/service';
+import { persistAnswer } from '../learning/answerQueue';
+import { logError } from '../storage/errorLog';
+import { useAnswerKey, useStepRef, useStepState } from '../components/StepMemory';
 import { useSessionLog } from '../learning/session';
 import { MapView, type MapHandle } from '../map/MapView';
 import { useOrientation } from '../map/useOrientation';
@@ -178,20 +180,22 @@ export async function findSimStart(
 
 export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, embedded }: Props) {
   const { settings } = useSettings();
-  const [mode] = useState(settings.seriesFeedback);
-  const [phase, setPhase] = useState<Phase>('loading');
-  const [start, setStart] = useState<SimStart | null>(null);
-  const [image, setImage] = useState<StreetImage | null>(null);
-  const [svNote, setSvNote] = useState<string | null>(null);
+  // fortsetzbar: Startort, Foto, Phase, Routenaufgabe und Teilwertungen bleiben nach einer Unterbrechung erhalten
+  const [mode] = useStepState('mode', settings.seriesFeedback);
+  const [phase, setPhase] = useStepState<Phase>('simc.phase', 'loading');
+  const [start, setStart] = useStepState<SimStart | null>('simc.start', null);
+  const [image, setImage] = useStepState<StreetImage | null>('simc.image', null);
+  const [svNote, setSvNote] = useStepState<string | null>('simc.note', null);
   const [handle, setHandle] = useState<MapHandle | null>(null);
-  const [routeTask, setRouteTask] = useState<RouteTask | null>(null);
+  const [routeTask, setRouteTask] = useStepState<RouteTask | null>('simc.route', null);
   const [imagery, setImagery] = useState(settings.imagery);
   const [peek, setPeek] = useState(false);
   const [correcting, setCorrecting] = useState(false);
   const [corrNote, setCorrNote] = useState<string | null>(null);
-  const scores = useRef<Record<string, number>>({});
-  const recorded = useRef(false);
+  const scores = useStepRef<Record<string, number>>('simc.scores', {});
+  const recorded = useStepRef('simc.recorded', false);
   const t0 = useRef(0);
+  const answerKey = useAnswerKey();
   const session = useSessionLog('simulation');
   const orient = useOrientation(handle, start?.heading ?? null, { initial: 'heading' });
   const tapCtl = useDelayedCommit();
@@ -199,6 +203,11 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
   // Startpunkt wählen (bevorzugt mit Straßenfoto)
   useEffect(() => {
     let alive = true;
+    if (start) {
+      // wiederaufgenommen: derselbe Startort
+      t0.current = performance.now();
+      return;
+    }
     (async () => {
       const { start: chosen, image: img, note } = await findSimStart(ds, area, settings, useStreetView);
       if (!alive) return;
@@ -215,14 +224,15 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
   }, [ds, area, useStreetView]);
 
   // Antwortoptionen nur aus dem Trainingsgebiet; Querstraße nur, wenn sie im Gebiet liegt
-  const nameOptions = useMemo(() => (start ? shuffle([start.street.name, ...nearbyNames(ds, start.point, [start.street.name], area)]) : []), [ds, start, area]);
+  const optRng = useMemo(() => (start ? seededRng(start.edge.id * 7919 + Math.round(start.point[0] * 1e5)) : Math.random), [start]);
+  const nameOptions = useMemo(() => (start ? shuffle([start.street.name, ...nearbyNames(ds, start.point, [start.street.name], area, 3, optRng)], optRng) : []), [ds, start, area, optRng]);
 
   const crossing = useMemo(() => (start ? crossingInArea(ds, start, area) : null), [ds, start, area]);
   const crossingOptions = useMemo(() => {
     if (!start || !crossing) return [];
     const correctNames = crossing.streets.map((i) => ds.streets[i].name);
-    return shuffle([correctNames[0], ...nearbyNames(ds, start.point, [...correctNames, start.street.name], area)]);
-  }, [ds, start, crossing, area]);
+    return shuffle([correctNames[0], ...nearbyNames(ds, start.point, [...correctNames, start.street.name], area, 3, optRng)], optRng);
+  }, [ds, start, crossing, area, optRng]);
 
   // Unteraufgaben vor der Routenaufgabe
   const subs = useMemo(() => {
@@ -352,11 +362,11 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
       if (w?.choice) answers.strasse = w.choice;
       const l = series.entries[subs.indexOf('locate')];
       if (l?.tap) answers.position = l.tap;
-      await recordAnswer({ id: `location:${start.street.id}`, kind: 'location', ref: start.street.id, label: `Standort ${start.street.name}`, district: start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 180000, detail: { ...scores.current, answers, ...imageDetail(start, image), ...(usedAll.length ? { tips: usedAll.map((t) => t.id), tipCost: Math.round((usedAll.reduce((a, t) => a + t.cost, 0) / Math.max(1, subs.length)) * 100) / 100 } : {}), headingSource: start.headingSource }, streets: [start.street.id] });
-      const hist = await kvGet<SimHistoryEntry[]>('simHistory', []);
-      hist.push(historyEntry(start, image, scores.current));
-      await kvSet('simHistory', hist.slice(-300));
-      await session.finish();
+      persistAnswer({ id: `location:${start.street.id}`, kind: 'location', ref: start.street.id, label: `Standort ${start.street.name}`, district: start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 180000, dedupeKey: answerKey('end'), detail: { ...scores.current, answers, ...imageDetail(start, image), ...(usedAll.length ? { tips: usedAll.map((t) => t.id), tipCost: Math.round((usedAll.reduce((a, t) => a + t.cost, 0) / Math.max(1, subs.length)) * 100) / 100 } : {}), headingSource: start.headingSource }, streets: [start.street.id] });
+      kvGet<SimHistoryEntry[]>('simHistory', [])
+        .then((hist) => kvSet('simHistory', [...hist, historyEntry(start, image, scores.current)].slice(-300)))
+        .catch((e) => logError('Simulationsverlauf speichern', e, { silent: true }));
+      session.finish().catch((e) => logError('Trainingseinheit speichern', e, { silent: true }));
     }
     setPhase('summary');
   };
@@ -572,4 +582,13 @@ interface SubEntry {
   tap?: LngLat;
   tipsN?: number;
   res?: SubRes;
+}
+
+/** Deterministischer Zufall (gleiche Antwortoptionen nach dem Fortsetzen) */
+function seededRng(seed: number) {
+  let x = (Math.abs(Math.floor(seed)) % 2147483646) + 1;
+  return () => {
+    x = (x * 16807) % 2147483647;
+    return (x - 1) / 2147483646;
+  };
 }
