@@ -6,7 +6,7 @@ import { Page } from '../components/Layout';
 import { ErrorBox, Loading, Segmented } from '../components/ui';
 import { SessionRunner, type SessionPersist } from '../components/SessionRunner';
 import { newPlanSnapshot, planFromSnapshot, planPersist } from '../components/RunHost';
-import { isActiveRun, loadRun, saveRun } from '../learning/sessionStore';
+import { discardRun, loadRun, saveRun, usableRun } from '../learning/sessionStore';
 import { logError } from '../storage/errorLog';
 import { MapView, type MapHandle } from '../map/MapView';
 import { useKnowledge } from '../stats/useKnowledge';
@@ -43,8 +43,15 @@ export function NeighborhoodPage() {
   useEffect(() => {
     if (!ds || !ready || active !== undefined) return;
     loadRun('nachbar').then((s) => {
-      if (isActiveRun(s) && s.data === ds.meta.builtAt && s.steps.length) setActive({ plan: planFromSnapshot(s, ds, area), persist: planPersist('nachbar', s, ds, { notice: 'Fortgesetzt – dein bisheriger Fortschritt ist erhalten.' }), id: s.id });
-      else setActive(null);
+      if (usableRun('nachbar', s, ds) && s.steps.length) {
+        try {
+          setActive({ plan: planFromSnapshot(s, ds, area), persist: planPersist('nachbar', s, ds, { notice: 'Fortgesetzt – dein bisheriger Fortschritt ist erhalten.' }), id: s.id });
+          return;
+        } catch (e) {
+          discardRun('nachbar', e);
+        }
+      }
+      setActive(null);
     });
   }, [ds, ready, area, active]);
 

@@ -7,7 +7,7 @@ import { useKnowledge } from '../stats/useKnowledge';
 import type { Mode } from '../stats/knowledge';
 import { SessionRunner, type SessionPersist } from '../components/SessionRunner';
 import { newPlanSnapshot, planFromSnapshot, planPersist } from '../components/RunHost';
-import { isActiveRun, loadRun, saveRun } from '../learning/sessionStore';
+import { discardRun, loadRun, saveRun, usableRun } from '../learning/sessionStore';
 import { useSettings } from '../settings/settings';
 import { ErrorBox, Loading } from '../components/ui';
 
@@ -32,9 +32,13 @@ export function FocusPage() {
       const area = resolveArea(ds, params.get('area') ?? settings.areaKey, areas);
       const prev = await loadRun('fokus');
       const sameSelection = (prev?.payload as { sig?: string } | undefined)?.sig === sig;
-      if (isActiveRun(prev) && prev.data === ds.meta.builtAt && sameSelection) {
-        setView({ plan: planFromSnapshot(prev, ds, area), persist: planPersist('fokus', prev, ds, { notice: 'Fortgesetzt – dein bisheriger Fortschritt ist erhalten.' }), id: prev.id });
-        return;
+      if (sameSelection && prev && usableRun('fokus', prev, ds)) {
+        try {
+          setView({ plan: planFromSnapshot(prev, ds, area), persist: planPersist('fokus', prev, ds, { notice: 'Fortgesetzt – dein bisheriger Fortschritt ist erhalten.' }), id: prev.id });
+          return;
+        } catch (e) {
+          discardRun('fokus', e);
+        }
       }
       const ids = (params.get('streets') ?? '').split(',').filter(Boolean);
       const streets = ids.map((id) => ds.streets.find((s) => s.id === id)).filter((s): s is NonNullable<typeof s> => !!s);

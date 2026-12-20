@@ -9,7 +9,8 @@ import type * as GeoJSON from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 // MapLibre-Worker als eigene Datei ausliefern (wird vom Service Worker offline gespeichert)
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FullscreenButton, MapChrome, type MapChromeValue } from './chrome';
 import type { Dataset } from '../data/dataset';
 import { FLAG_CAR } from '../data/dataset';
 import type { LngLat } from '../geo/geo';
@@ -86,22 +87,33 @@ interface Props {
   compass?: boolean;
   /** Straßen (Index), deren Namen auf der Karte stehen sollen (bekannte Straßen) */
   streetLabels?: number[];
-  /** Kartenmaximierung anbieten (Standard: ja) */
+  /** Vollbild anbieten (Standard: ja) */
   maximizable?: boolean;
-  /** Kurztext der Aufgabe, der bei maximierter Karte oben eingeblendet bleibt */
-  maxTitle?: React.ReactNode;
 }
 
 const BI_CENTER: LngLat = [8.532, 52.022];
-
-const ICON_MAX = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const ICON_MIN = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-function setMaxBtnState(b: HTMLButtonElement, maxed: boolean) {
-  b.innerHTML = maxed ? ICON_MIN : ICON_MAX;
-  b.title = maxed ? 'Karte verkleinern' : 'Karte maximieren';
-  b.setAttribute('aria-label', b.title);
-  b.setAttribute('aria-pressed', String(maxed));
+type FitRequest = { b: [number, number, number, number]; padding?: number; maxZoom?: number; bearing: number; until: number };
+function fitTo(map: MLMap, el: HTMLElement | null, f: FitRequest, duration: number) {
+  const w = el?.clientWidth ?? 400;
+  const h = el?.clientHeight ?? 600;
+  const pad = Math.min(f.padding ?? 50, w / 5, h / 6);
+  // Antworten/Rückmeldungen liegen neben bzw. unter der Karte (auch im Vollbild) – oben Platz für die Kartenleiste
+  const padding = { top: pad + 44, left: pad, right: pad, bottom: pad };
+  map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+  map.fitBounds([[f.b[0], f.b[1]], [f.b[2], f.b[3]]], { padding, maxZoom: f.maxZoom ?? 17, bearing: f.bearing, duration });
 }
+/** Wartezeit, ob auf einen Tipp ein zweiter folgt (Doppeltipp = Zoom, keine Antwort) */
+const TAP_DELAY = 320;
+
+/**
+ * Doppeltippen und halten, dann senkrecht ziehen = zoomen (Ein-Finger-Zoom, in MapLibre eingebaut).
+ * MapLibre vergrößert beim Ziehen nach unten; mit `up` vergrößert Ziehen nach oben.
+ */
+function setDragZoomDirection(map: MLMap, up: boolean) {
+  const h = (map.touchZoomRotate as unknown as { _tapDragZoom?: { setZoomRate?: (r: number) => void } })._tapDragZoom;
+  h?.setZoomRate?.(up ? -1 : 1);
+}
+
 maplibregl.setWorkerUrl(workerUrl);
 
 /**
@@ -186,19 +198,32 @@ export function MapView(props: Props) {
   const mapRef = useRef<MLMap | null>(null);
   const overlays = useRef(new Map<string, { kind: 'line' | 'point' | 'area'; data: LineOverlay[] | PointOverlay[] | AreaOverlay[] }>());
   const labels = useRef(new Map<string, maplibregl.Marker[]>());
+  /** letzter „auf Ausschnitt zoomen“-Wunsch (wird bei Größenänderung kurz danach neu berechnet) */
+  const lastFit = useRef<FitRequest | null>(null);
+  const fitNow = (map: MLMap, f: FitRequest, duration: number) => fitTo(map, container.current, f, duration);
   const propsRef = useRef(props);
   propsRef.current = props;
   const { settings } = useSettings();
   const dark = useIsDark();
   const [styleKind, setStyleKind] = useState<'online' | 'offline' | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
-  const [maxed, setMaxed] = useState(false);
-  /** maximierte Karte: Antwortleiste unten ein-/ausblenden */
-  const [dockHidden, setDockHidden] = useState(false);
-  const [hasDock, setHasDock] = useState(false);
-  const maxBtn = useRef<HTMLButtonElement | null>(null);
+  /** Vollbild: der ganze Trainingsbereich (Frage, Karte, Antworten) füllt den Bildschirm */
+  const [fs, setFs] = useState(false);
+  /** Anzahl eingebundener Kartenleisten (OrientationBar) – sie tragen den Vollbild-Knopf */
+  const [bars, setBars] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const toggleMaxRef = useRef(() => setMaxed((m) => !m));
+  const chrome = useMemo(
+    (): Omit<MapChromeValue, 'fs'> => ({
+      can: props.maximizable !== false,
+      toggle: () => setFs((v) => !v),
+      register: () => {
+        setBars((n) => n + 1);
+        return () => setBars((n) => n - 1);
+      },
+    }),
+    [props.maximizable],
+  );
+  const chromeValue = useMemo(() => ({ ...chrome, fs }), [chrome, fs]);
 
   // ---- Overlay-Hilfen
   const applyLine = (map: MLMap, id: string, lines: LineOverlay[]) => {
@@ -300,28 +325,7 @@ export function MapView(props: Props) {
     }
     map.addControl(new maplibregl.NavigationControl({ showCompass: props.compass !== false, visualizePitch: false, showZoom: true }), 'top-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
-    if (props.maximizable !== false) {
-      // Karte maximieren (eigene Schaltfläche unter Zoom/Kompass)
-      const ctl: maplibregl.IControl = {
-        onAdd() {
-          const div = document.createElement('div');
-          div.className = 'maplibregl-ctrl maplibregl-ctrl-group';
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'map-max-btn';
-          b.setAttribute('data-testid', 'map-maximize');
-          b.onclick = () => toggleMaxRef.current();
-          div.appendChild(b);
-          maxBtn.current = b;
-          setMaxBtnState(b, false);
-          return div;
-        },
-        onRemove() {
-          maxBtn.current = null;
-        },
-      };
-      map.addControl(ctl, 'top-right');
-    }
+    setDragZoomDirection(map, settings.zoomDragUp);
     mapRef.current = map;
     // für automatische Tests: Kartenzustand (Ebenen) prüfbar
     (container.current as HTMLDivElement & { __bisimMap?: MLMap }).__bisimMap = map;
@@ -372,15 +376,10 @@ export function MapView(props: Props) {
           b = [Infinity, Infinity, -Infinity, -Infinity];
           for (const [x, y] of pts) b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)];
         }
-        const w = container.current?.clientWidth ?? 400;
-        const h = container.current?.clientHeight ?? 600;
-        const pad = Math.min(opts.padding ?? 50, w / 5, h / 6);
-        // Antworten/Rückmeldungen liegen seit v0.5 neben bzw. unter der Karte – Platz frei halten muss man
-        // nur noch bei maximierter Karte (dort liegt die Antwortleiste unten über der Karte)
-        const overlay = typeof document !== 'undefined' && document.body.classList.contains('map-maximized') && !document.body.classList.contains('max-dock-hidden');
-        const top = pad + 44; // Ausrichtungsleiste
-        const padding = overlay && (opts.sheet || opts.bar) ? { top: top + 48, left: pad, right: pad, bottom: Math.min(h * 0.4, h - top - pad - 60) } : { top, left: pad, right: pad, bottom: pad };
-        map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding, maxZoom: opts.maxZoom ?? 17, bearing: opts.bearing ?? map.getBearing(), duration: opts.duration ?? 500 });
+        const bearing = opts.bearing ?? map.getBearing();
+        const duration = opts.duration ?? 500;
+        lastFit.current = { b, padding: opts.padding, maxZoom: opts.maxZoom, bearing, until: performance.now() + duration + 300 };
+        fitNow(map, lastFit.current, duration);
       },
       metersPerPixel() {
         const lat = map.getCenter().lat;
@@ -390,7 +389,13 @@ export function MapView(props: Props) {
         map.easeTo({ bearing: b, duration });
       },
       setArrow(id, p, heading = 0) {
-        labels.current.get(`arrow-${id}`)?.forEach((m) => m.remove());
+        // vorhandenen Pfeil verschieben statt neu anlegen (flüssige Animation)
+        const ex = labels.current.get(`arrow-${id}`);
+        if (p && ex?.length === 1) {
+          ex[0].setLngLat(p).setRotation(heading);
+          return;
+        }
+        ex?.forEach((m) => m.remove());
         labels.current.delete(`arrow-${id}`);
         if (!p) return;
         const el = document.createElement('div');
@@ -400,9 +405,66 @@ export function MapView(props: Props) {
         labels.current.set(`arrow-${id}`, [m]);
       },
     };
+    // Antippen wird erst nach kurzer Wartezeit als Antwort weitergegeben: folgt ein zweiter Tipp (Doppeltipp-Zoom,
+    // Doppeltipp-und-Ziehen) oder beginnt eine Zoom-/Drehbewegung, ist es eine Kartengeste – keine Antwort.
+    // Ein Doppeltipp liegt nur vor, wenn der zweite Tipp nah am ersten ist (wie MapLibre: 30 px); zwei schnelle Tipps
+    // an verschiedenen Stellen (z. B. Zwischenpunkte setzen) sind zwei Antworten.
+    let pendingTap: ReturnType<typeof setTimeout> | null = null;
+    let pendingFire: (() => void) | null = null;
+    let tapAt = 0;
+    let tapPt = { x: 0, y: 0 };
+    const NEAR = 30;
+    const cancelTap = () => {
+      if (pendingTap) clearTimeout(pendingTap);
+      pendingTap = null;
+      pendingFire = null;
+    };
+    const flushTap = () => {
+      const f = pendingFire;
+      cancelTap();
+      f?.();
+    };
     map.on('click', (e) => {
       if (propsRef.current.drawMode) return;
-      propsRef.current.onClick?.([e.lngLat.lng, e.lngLat.lat], handle.metersPerPixel());
+      if (pendingTap) {
+        if (Math.hypot(e.point.x - tapPt.x, e.point.y - tapPt.y) <= NEAR) {
+          cancelTap(); // zweiter Tipp an derselben Stelle: Doppeltipp
+          return;
+        }
+        flushTap(); // weit entfernt: erster Tipp war eine eigene Antwort
+      }
+      const p: LngLat = [e.lngLat.lng, e.lngLat.lat];
+      const mpp = handle.metersPerPixel();
+      tapAt = Date.now();
+      tapPt = { x: e.point.x, y: e.point.y };
+      pendingFire = () => propsRef.current.onClick?.(p, mpp);
+      pendingTap = setTimeout(flushTap, TAP_DELAY);
+    });
+    container.current.addEventListener('pointerdown', (ev) => {
+      if (!pendingTap || Date.now() - tapAt >= TAP_DELAY || !container.current) return;
+      const r = container.current.getBoundingClientRect();
+      if (Math.hypot(ev.clientX - r.left - tapPt.x, ev.clientY - r.top - tapPt.y) <= NEAR) cancelTap();
+    });
+    map.on('dblclick', cancelTap);
+    // Ändert sich die Kartengröße während/kurz nach einem Zoom auf einen Ausschnitt (z. B. weil die Rückmeldung
+    // erscheint), bricht MapLibre die Kamerafahrt ab – dann den Ausschnitt für die neue Größe sofort setzen.
+    map.on('resize', () => {
+      const f = lastFit.current;
+      if (f && performance.now() < f.until) fitNow(map, f, 0);
+    });
+    // Eine Kartengeste beendet den Wunsch (kein Zurückspringen danach)
+    const userMove = (e: { originalEvent?: unknown }) => {
+      if (e.originalEvent) lastFit.current = null;
+    };
+    map.on('dragstart', userMove);
+    map.on('zoomstart', userMove);
+    map.on('rotatestart', userMove);
+    // nur Gesten des Nutzers – ein gerade laufender automatischer Zoom (z. B. auf die Aufgabe) verwirft keinen Tipp
+    map.on('zoomstart', (e) => {
+      if (e.originalEvent) cancelTap();
+    });
+    map.on('rotatestart', (e) => {
+      if (e.originalEvent) cancelTap();
     });
     map.on('rotate', () => propsRef.current.onBearingChange?.(map.getBearing()));
     map.on('style.load', () => {
@@ -474,15 +536,35 @@ export function MapView(props: Props) {
     return () => ro.disconnect();
   }, []);
 
-  // ---- Kartenmaximierung: Karte füllt den Bildschirm, Aufgabenfelder treten zurück (nichts wird verworfen)
+  // ---- Doppeltippen-und-Ziehen: Richtung nach Einstellung
   useEffect(() => {
-    if (maxBtn.current) setMaxBtnState(maxBtn.current, maxed);
+    if (mapRef.current) setDragZoomDirection(mapRef.current, settings.zoomDragUp);
+  }, [settings.zoomDragUp]);
+
+  // ---- Vollbild: Trainingsbereich (Frage, Karte, Antworten, Rückmeldung) füllt den Bildschirm. Kartenausschnitt,
+  // Zoom, Drehung und der ganze Trainingszustand bleiben erhalten (dieselbe Karte, nichts wird neu aufgebaut).
+  useEffect(() => {
     const map = mapRef.current;
     requestAnimationFrame(() => map?.resize());
-    if (!maxed) return;
-    document.body.classList.add('map-maximized');
-    setHasDock(!!wrapRef.current?.closest('.trainer')?.querySelector(':scope > .choices, :scope > .sheet, :scope > .action-bar'));
-    // Zurück-Taste (Android) verkleinert die Karte statt die Seite zu verlassen
+    if (!fs) return;
+    const target = (wrapRef.current?.closest('.trainer') as HTMLElement | null) ?? wrapRef.current;
+    target?.classList.add('fs-active');
+    document.body.classList.add('app-fullscreen');
+    // Browser-Vollbild (Android: Statusleiste und Browserleiste weg) – wo erlaubt; sonst reicht die Darstellung
+    let docFs = false;
+    try {
+      if (document.fullscreenEnabled && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement
+          .requestFullscreen({ navigationUI: 'hide' })
+          .then(() => {
+            docFs = true;
+          })
+          .catch(() => {});
+      }
+    } catch {
+      /* nicht unterstützt */
+    }
+    // Zurück-Taste (Android) beendet das Vollbild statt die Seite zu verlassen
     let pushed = false;
     try {
       history.pushState({ ...(history.state ?? {}), bisimMapMax: true }, '');
@@ -492,23 +574,28 @@ export function MapView(props: Props) {
     }
     const onPop = () => {
       pushed = false;
-      setMaxed(false);
+      setFs(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMaxed(false);
+      if (e.key === 'Escape') setFs(false);
+    };
+    const onFsChange = () => {
+      if (docFs && !document.fullscreenElement) setFs(false);
     };
     window.addEventListener('popstate', onPop);
     window.addEventListener('keydown', onKey);
+    document.addEventListener('fullscreenchange', onFsChange);
     return () => {
-      document.body.classList.remove('map-maximized');
-      document.body.classList.remove('max-dock-hidden');
-      setDockHidden(false);
+      target?.classList.remove('fs-active');
+      document.body.classList.remove('app-fullscreen');
       window.removeEventListener('popstate', onPop);
       window.removeEventListener('keydown', onKey);
+      document.removeEventListener('fullscreenchange', onFsChange);
+      if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
       if (pushed && history.state?.bisimMapMax) history.back();
       requestAnimationFrame(() => map?.resize());
     };
-  }, [maxed]);
+  }, [fs]);
 
   // ---- Beschriftung bekannter Straßen (Symbol-Ebene entlang der Linie)
   const labelsFc = useRef<GeoJSON.FeatureCollection>({ type: 'FeatureCollection', features: [] });
@@ -668,33 +755,18 @@ export function MapView(props: Props) {
   }, [props.drawMode]);
 
   return (
-    <div ref={wrapRef} className={`map-wrap ${props.className ?? ''} ${maxed ? 'maxed' : ''}`}>
+    <MapChrome.Provider value={chromeValue}>
+    <div ref={wrapRef} className={`map-wrap ${props.className ?? ''} ${fs ? 'fs-on' : ''}`}>
       <div ref={container} className="map" aria-label={props.label ?? 'Karte'} data-testid="map" data-style={styleKind ?? ''} data-imagery={props.imagery ? '1' : '0'} />
       {mapError && <div className="map-error">{mapError}</div>}
-      {maxed && (
-        <div className="max-strip" data-testid="max-strip">
-          <span className="max-title">{props.maxTitle ?? 'Karte maximiert'}</span>
-          {hasDock && (
-            <button
-              type="button"
-              className="btn max-dock"
-              aria-pressed={!dockHidden}
-              onClick={() => {
-                document.body.classList.toggle('max-dock-hidden', !dockHidden);
-                setDockHidden(!dockHidden);
-              }}
-              data-testid="max-dock"
-            >
-              {dockHidden ? 'Antworten ▴' : 'Antworten ▾'}
-            </button>
-          )}
-          <button type="button" className="btn small" onClick={() => setMaxed(false)} data-testid="map-restore">
-            Verkleinern
-          </button>
+      {chrome.can && bars === 0 && (
+        <div className="map-tl">
+          <FullscreenButton />
         </div>
       )}
       {props.children}
       {styleKind === 'offline' && settings.basemap !== 'offline' && <div className="map-badge" title="Online-Karte nicht erreichbar">Offline-Karte</div>}
     </div>
+    </MapChrome.Provider>
   );
 }

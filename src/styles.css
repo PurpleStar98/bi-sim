@@ -472,15 +472,26 @@ details summary { cursor: pointer; color: var(--accent); }
 .sheet.collapsed .feedback-list, .sheet.collapsed > p { display: none; }
 .sheet.collapsed { max-height: none; }
 
-/* Kartenmaximierung: Karte füllt den Bildschirm, Aufgabenfelder treten zurück */
-.map-max-btn { display: flex !important; align-items: center; justify-content: center; color: var(--text); }
-.map-wrap.maxed { position: fixed; inset: 0; z-index: 60; height: 100dvh; min-height: 0; background: var(--surface); }
-.map-wrap.maxed .orient-bar { top: calc(58px + env(safe-area-inset-top)); }
-.map-wrap.maxed .maplibregl-ctrl-top-right { top: calc(50px + env(safe-area-inset-top)); }
-.max-strip { position: absolute; left: 8px; right: 8px; top: calc(6px + env(safe-area-inset-top)); z-index: 7; display: flex; gap: 8px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 5px 5px 5px 12px; box-shadow: var(--shadow); }
-.max-strip .max-title { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.92rem; }
-.max-strip .btn { min-height: 38px; padding: 0 12px; }
-body.map-maximized .bottom-nav, body.map-maximized .more-menu { display: none; }
+/* Vollbild (v0.8): der ganze Trainingsbereich – Frage, Karte, Antworten, Rückmeldung – füllt den Bildschirm.
+   Es bleibt dasselbe Layout (Karte oben/links, Antworten darunter/rechts), nur ohne Navigation und Browserleisten. */
+.trainer.fs-active, .map-wrap.fs-active {
+  position: fixed; inset: 0; z-index: 70; height: 100dvh; max-height: none; min-height: 0; background: var(--surface);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+body.app-fullscreen { overflow: hidden; }
+body.app-fullscreen .bottom-nav, body.app-fullscreen .more-menu { display: none; }
+body.app-fullscreen .safety-banners { left: 8px; }
+.map-tl { position: absolute; left: 8px; top: 8px; z-index: 6; }
+.fs-btn, .heading-btn { display: inline-flex; align-items: center; justify-content: center; color: var(--text); background: var(--surface); }
+.fs-btn { min-width: 44px; min-height: 44px; padding: 0; }
+.map-tl .fs-btn { box-shadow: var(--shadow); }
+.fs-btn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.heading-btn { white-space: nowrap; font-size: 0.85rem; padding: 0 10px; }
+/* Bedienhinweise: ausblendbar */
+.op-hint { display: flex; align-items: flex-start; gap: 6px; }
+.op-hint > span { flex: 1; min-width: 0; }
+.hint-x { flex: none; border: 0; background: none; color: var(--text-2); font-size: 1.1rem; line-height: 1; padding: 0 4px; min-width: 28px; min-height: 24px; cursor: pointer; border-radius: 6px; }
+.hint-x:hover { background: var(--surface-2); }
 
 
 /* Dialog (Bildkorrektur) */
@@ -570,26 +581,6 @@ body.map-maximized .bottom-nav, body.map-maximized .more-menu { display: none; }
   .trainer:has(> .map-wrap) { --panel-w: min(330px, 42vw); }
   .trainer:has(> .map-wrap) > .choices, .trainer:has(> .map-wrap) > .sheet { max-height: 55dvh; }
 }
-
-/* Maximierte Karte: Antworten als kompakte, einklappbare Leiste unten (Karte bleibt nutzbar) */
-body.map-maximized .bottom-nav, body.map-maximized .more-menu { display: none; }
-body.map-maximized .trainer > .choices,
-body.map-maximized .trainer > .sheet,
-body.map-maximized .trainer > .action-bar,
-body.map-maximized .trainer > .undo-bar:not(.inline) {
-  position: fixed; z-index: 61; left: 6px; right: 6px; bottom: max(6px, env(safe-area-inset-bottom)); width: auto;
-  max-height: 36dvh; overflow-y: auto; border-radius: 14px; border: 1px solid var(--border); box-shadow: var(--shadow);
-}
-@media (min-width: 900px) {
-  body.map-maximized .trainer > .choices,
-  body.map-maximized .trainer > .sheet,
-  body.map-maximized .trainer > .action-bar,
-  body.map-maximized .trainer > .undo-bar:not(.inline) { left: auto; right: 16px; bottom: 16px; width: 420px; }
-}
-body.map-maximized.max-dock-hidden .trainer > .choices,
-body.map-maximized.max-dock-hidden .trainer > .sheet,
-body.map-maximized.max-dock-hidden .trainer > .action-bar { display: none; }
-.max-strip .max-dock { white-space: nowrap; }
 
 /* Tipps kompakt: der neueste Tipp ausgeschrieben, frühere einklappbar */
 .tip-more { background: none; border: 0; color: var(--accent); font-size: 0.8rem; padding: 0 2px; cursor: pointer; text-align: left; }
@@ -688,7 +679,7 @@ body.map-maximized.max-dock-hidden .trainer > .action-bar { display: none; }
    gesetzt von MapView als --trainer-h). So wird nie eine Antwort abgeschnitten oder die Frage zusammengedrückt. */
 @media (min-width: 900px), (orientation: landscape) and (max-height: 560px) {
   .trainer:has(> .map-wrap) { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
-  .trainer:has(> .map-wrap) > .map-wrap:not(.maxed) { position: sticky; top: 0; align-self: start; height: var(--trainer-h, 100%); }
+  .trainer:has(> .map-wrap) > .map-wrap { position: sticky; top: 0; align-self: start; height: var(--trainer-h, 100%); }
   .trainer:has(> .map-wrap) > .task-bar { max-height: none; min-height: 0; overflow: visible; }
   .trainer:has(> .map-wrap) > .choices,
   .trainer:has(> .map-wrap) > .sheet,
@@ -738,3 +729,68 @@ html, body { overscroll-behavior-y: none; }
 .safety-banner.info { border-color: var(--accent); }
 @media (min-width: 900px) and (min-height: 561px) { .safety-banners { left: 232px; } }
 .error-log { max-height: 220px; overflow: auto; font-size: 0.75rem; background: var(--surface-2); padding: 8px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; }
+
+/* v0.8: „Nächste Aufgabe“ mit automatischem Weiter (Fortschrittsbalken am unteren Rand) */
+.next-btn { position: relative; overflow: hidden; }
+.next-btn.counting::after { content: ''; position: absolute; left: 0; bottom: 0; height: 4px; width: var(--auto-p, 0%); background: rgba(255, 255, 255, 0.75); transition: width 1s linear; }
+.next-count { font-weight: 500; opacity: 0.9; font-variant-numeric: tabular-nums; }
+
+/* v0.8: Trainingsserie (Flamme) im Kopfbereich der Startseite */
+.streak { display: flex; align-items: center; gap: 10px; flex: 1 1 100%; padding: 8px 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
+.streak-flame path { fill: #c9ced6; }
+.streak-flame .streak-core { fill: #e9ecef; }
+.streak.lit .streak-flame path { fill: #f76707; }
+.streak.lit .streak-flame .streak-core { fill: #ffd43b; }
+.streak.pending .streak-flame path { fill: none; stroke: #f76707; stroke-width: 1.6; }
+.streak.pending .streak-flame .streak-core { fill: none; stroke: none; }
+.streak-main { display: flex; flex-direction: column; line-height: 1.25; }
+.streak-main strong { font-size: 1.15rem; }
+.streak-sub { display: block; }
+/* v0.8: Hinweis „Sicherungsdatei verknüpfen“ auf der Startseite (kompakt) */
+.backup-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 12px; margin: 0 0 12px; border-radius: 12px; border: 1px dashed var(--accent); background: var(--accent-soft); }
+.backup-cta-text { flex: 1 1 220px; min-width: 0; }
+.backup-cta-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+/* v0.8: Tipp-Knopf lange drücken = „unbekannt“ (Fortschritt der Haltezeit als Balken) */
+.tip-btn.has-long { position: relative; overflow: hidden; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.tip-btn .lp-ring { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--bad); }
+.tip-btn.pressing .lp-ring { width: 100%; transition: width var(--lp, 900ms) linear; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.retry-pill { margin-left: 8px; background: #fff3bf; color: #7a5a00; vertical-align: middle; }
+
+/* v0.8: Navigationssimulation */
+.nav-card { cursor: default; }
+.nav-card > span:last-child { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+.nav-card .btn.primary { align-self: flex-start; }
+.nav-card-opts { display: flex; flex-direction: column; gap: 6px; }
+.nav-totals { display: block; }
+.trainer > .nav-panel { display: flex; flex-direction: column; gap: 8px; }
+.nav-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 6px; }
+.nav-opt { display: flex; align-items: center; justify-content: flex-start; gap: 8px; text-align: left; min-height: 50px; }
+.nav-opt .nav-arrow { font-size: 1.5rem; line-height: 1; flex: 0 0 auto; width: 1.4em; text-align: center; }
+.nav-opt.best { border-color: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 35%, transparent); font-weight: 600; }
+.nav-tools { display: flex; gap: 6px; }
+.nav-tools .btn { flex: 1; }
+.nav-msg { border-radius: 8px; padding: 6px 10px; font-size: 0.92rem; background: var(--surface-2); border-left: 4px solid var(--ok); }
+.nav-msg.bad { border-left-color: var(--bad); }
+.nav-hint { color: var(--text-2); }
+.nav-menu { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; border-top: 1px solid var(--border); }
+.nav-menu-row { display: flex; flex-direction: column; gap: 4px; }
+.nav-menu-row .row { display: flex; gap: 6px; align-items: flex-start; }
+.nav-menu-row .name-input { flex: 1; min-width: 0; }
+.nav-menu-row select { min-height: 40px; }
+.nav-menu-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
+.trainer.navsim > .nav-panel { --dock-max: 55%; }
+.trainer.navsim > .task-bar { flex: 0 0 auto; }
+
+/* Straße des Tages – Namensgeber, Details, Quellen (kompakt) */
+.street-of-day .sod-ety p { margin: 0; }
+.sod-src { margin-left: 6px; font-size: 0.72rem; padding: 1px 8px; vertical-align: 2px; cursor: help; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.sod-more { margin: 2px 0 6px; font-size: 0.92rem; }
+.sod-more > summary { cursor: pointer; color: var(--accent); font-weight: 600; padding: 2px 0; list-style-position: inside; }
+.sod-more > p { margin: 4px 0; }
+.sod-bio { margin: 4px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 1px; }
+.sod-summary { line-height: 1.4; }
+.sod-sources { margin: 6px 0 0; }
+.sod-more a, .sod-sources a { color: var(--accent); }

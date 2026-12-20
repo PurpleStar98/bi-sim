@@ -26,6 +26,14 @@ export interface Settings {
   seriesFeedback: 'sofort' | 'ende';
   /** Tipps während der Aufgaben anbieten */
   tipsEnabled: boolean;
+  /** Bedienhinweise in den Aufgaben anzeigen (z. B. „Tippe auf die Karte …“) */
+  showHints: boolean;
+  /** Ein-Finger-Zoom (doppeltippen, halten, ziehen): nach oben ziehen vergrößert */
+  zoomDragUp: boolean;
+  /** nach der Rückmeldung automatisch zur nächsten Aufgabe (Sekunden, 0 = aus) */
+  autoNext: number;
+  /** beim Öffnen der App den zuletzt unterbrochenen Durchgang direkt fortsetzen */
+  resumeOnStart: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -50,6 +58,10 @@ export const DEFAULT_SETTINGS: Settings = {
   labelKnown: true,
   seriesFeedback: 'sofort',
   tipsEnabled: true,
+  showHints: true,
+  zoomDragUp: true,
+  autoNext: 6,
+  resumeOnStart: true,
 };
 
 interface Ctx {
@@ -69,7 +81,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     kvGet<Partial<Settings>>('settings', {})
       .then((s) => {
-        const merged = { ...DEFAULT_SETTINGS, ...s, ...early.current };
+        // automatische Tests können Standardwerte vorgeben (z. B. ohne automatisches Weiter)
+        const testDefaults = (globalThis as { __BISIM_TEST_DEFAULTS__?: Partial<Settings> }).__BISIM_TEST_DEFAULTS__ ?? {};
+        const merged = { ...DEFAULT_SETTINGS, ...testDefaults, ...s, ...early.current };
         setSettings(merged);
         if (Object.keys(early.current).length) kvSet('settings', merged).catch(() => {});
       })

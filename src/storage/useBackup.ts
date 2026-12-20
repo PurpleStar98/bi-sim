@@ -17,6 +17,8 @@ export function backupHealth(s: BackupState, hasData: boolean): { health: Backup
   if (s.blocked) return { health: 'blockiert', text: `Automatische Sicherung angehalten: Der aktuelle Stand enthält deutlich weniger Antworten (${s.blocked.current.attempts}) als die letzte Sicherung (${s.blocked.saved.attempts}).` };
   const pending = (s.lastChange ?? 0) > (s.internal.at ?? 0) + 1;
   if (s.external.name) {
+    if (s.external.problem === 'missing') return { health: 'fehler', text: `Die Sicherungsdatei „${s.external.name}“ ist nicht mehr vorhanden oder nicht lesbar – bitte neu verknüpfen.` };
+    if (s.external.problem === 'invalid') return { health: 'fehler', text: `„${s.external.name}“ ist keine gültige BI-SIM-Sicherung mehr – sie wird nicht überschrieben. Bitte eine Sicherungsdatei neu verknüpfen.` };
     if (s.external.hold) return { health: 'blockiert', text: `„${s.external.name}“ enthält ${answers(s.external.hold.attempts)}, die hier fehlen – die Datei wird erst nach dem Übernehmen weitergeführt.` };
     if (s.external.permission !== 'granted') return { health: 'freigabe', text: `Externe Sicherung pausiert – der Browser braucht eine erneute Freigabe für „${s.external.name}“.` };
     if (s.external.error) return { health: 'fehler', text: `Externe Sicherung fehlgeschlagen: ${s.external.error}` };

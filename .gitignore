@@ -30,3 +30,6 @@ data/raw/*.pbf
 test-results/
 playwright-report/
 release/
+
+# Zwischenspeicher der Wikidata-/Wikipedia-Abrufe (Datenaufbau)
+data/raw/*.json

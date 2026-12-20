@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Dataset, Street } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
-import { loadStreetInfo, streetFacts, streetOfToday, type StreetFacts, type StreetInfoFile } from '../learning/streetOfDay';
+import { loadStreetInfo, streetFacts, streetOfToday, type NamedAfter, type StreetFacts, type StreetInfoFile } from '../learning/streetOfDay';
 import { MapView, type MapHandle } from '../map/MapView';
 
 /**
@@ -40,12 +40,7 @@ export function StreetOfDay({ ds, area }: { ds: Dataset; area: AreaFilter | null
       </header>
       <div className="sod-name">{ds.streetLabel(s)}</div>
       {f.namedAfter ? (
-        <p className="sod-ety">
-          Benannt nach <strong>{f.namedAfter.label}</strong>
-          {f.namedAfter.years ? ` (${f.namedAfter.years})` : ''}
-          {f.namedAfter.desc ? ` – ${f.namedAfter.desc}` : ''}
-          <span className="muted small"> · laut OpenStreetMap/Wikidata</span>
-        </p>
+        <NamedAfterBlock n={f.namedAfter} />
       ) : f.etymologyText ? (
         <p className="sod-ety">
           Namensherkunft: {f.etymologyText}
@@ -62,9 +57,36 @@ export function StreetOfDay({ ds, area }: { ds: Dataset; area: AreaFilter | null
           {f.kind ? ` · ${f.kind}` : ''}.
         </li>
         {f.crossings.length > 0 && <li>Trifft u. a. auf: {f.crossings.join(', ')}.</li>}
+        {f.local.length > 0 && <li data-testid="sod-local">{f.local.join(' · ')}.</li>}
         {f.oldNames.length > 0 && <li>Früherer Name laut OSM: {f.oldNames.join(', ')}.</li>}
+        {f.streetItem?.since && <li>Entstanden/angelegt laut Wikidata: {f.streetItem.since}.</li>}
+        {f.wordMeaning && (
+          <li data-testid="sod-word">
+            „{f.wordMeaning.part}“ ist {f.wordMeaning.text}. <span className="muted small">(allgemeine Wortbedeutung, nicht der belegte Benennungsanlass)</span>
+          </li>
+        )}
         {f.dup && <li className="muted">{f.dup}</li>}
       </ul>
+      {f.streetItem?.summary && (
+        <details className="sod-more">
+          <summary>Mehr zur Straße</summary>
+          <p>{f.streetItem.summary}</p>
+          <p className="muted small">
+            Quelle:{' '}
+            {f.streetItem.wikipedia && (
+              <>
+                <a href={f.streetItem.wikipedia} target="_blank" rel="noopener noreferrer">
+                  Wikipedia
+                </a>{' '}
+                (CC BY-SA 4.0),{' '}
+              </>
+            )}
+            <a href={f.streetItem.wikidata} target="_blank" rel="noopener noreferrer">
+              Wikidata
+            </a>
+          </p>
+        </details>
+      )}
       {!show && <p className="muted small">Überlege zuerst: Wo verläuft sie genau – und welche Straße ist die nächste Querstraße?</p>}
       {show && <MapView ds={ds} onReady={setHandle} className="inline-map sod-map" maximizable={false} />}
       <div className="row wrap">
@@ -75,6 +97,65 @@ export function StreetOfDay({ ds, area }: { ds: Dataset; area: AreaFilter | null
           Jetzt üben
         </Link>
       </div>
+      <p className="sod-sources muted small" data-testid="sod-sources">
+        Quellen: {f.sources.map((x) => SOURCE_LABEL[x] ?? x).join(' · ')}
+      </p>
     </section>
+  );
+}
+
+const SOURCE_LABEL: Record<string, string> = {
+  OpenStreetMap: 'OpenStreetMap (ODbL)',
+  Wikidata: 'Wikidata (CC0)',
+  Wikipedia: 'Wikipedia (CC BY-SA 4.0)',
+  Namenkunde: 'allgemeine Namenkunde',
+};
+
+/** Namensgeber: kurze Zeile, Kennzeichnung belegt/vermutet, Details aufklappbar */
+function NamedAfterBlock({ n }: { n: NamedAfter }) {
+  const bio = n.person && (n.born || n.died || n.occupations.length > 0 || n.summary);
+  return (
+    <div className="sod-ety" data-testid="sod-named">
+      <p>
+        {n.certain ? 'Benannt nach' : 'Vermutlich benannt nach'} <strong>{n.label}</strong>
+        {n.years ? ` (${n.years})` : ''}
+        {n.desc ? ` – ${n.desc}` : ''}
+        {n.certain ? (
+          <span className="pill ok sod-src" title={n.basis}>
+            belegt
+          </span>
+        ) : (
+          <span className="pill warn sod-src" title={n.basis} data-testid="sod-uncertain">
+            unsicher
+          </span>
+        )}
+      </p>
+      <details className="sod-more" data-testid="sod-more">
+        <summary>{n.person ? 'Mehr zur Person' : 'Mehr zum Namensgeber'}</summary>
+        {bio && (
+          <ul className="sod-bio">
+            {n.born && <li>* {n.born}</li>}
+            {n.died && <li>† {n.died}</li>}
+            {n.occupations.length > 0 && <li>Tätigkeit: {n.occupations.join(', ')}</li>}
+          </ul>
+        )}
+        {n.summary && <p className="sod-summary">{n.summary}</p>}
+        <p className="muted small">
+          Zuordnung: {n.basis}. Daten:{' '}
+          <a href={n.wikidata} target="_blank" rel="noopener noreferrer">
+            Wikidata
+          </a>
+          {n.wikipedia && (
+            <>
+              {' · '}
+              <a href={n.wikipedia} target="_blank" rel="noopener noreferrer">
+                Wikipedia
+              </a>
+              {n.summary ? ' (Kurzfassung, CC BY-SA 4.0)' : ''}
+            </>
+          )}
+        </p>
+      </details>
+    </div>
   );
 }

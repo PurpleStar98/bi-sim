@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { useDataset } from '../data/useDataset';
 import { allAttempts, allItems, allSessions, onDataWrite, type Attempt, type Session } from '../storage/db';
 import { overview, weakestItems } from '../stats/stats';
+import { computeStreak, STREAK_MIN, type Streak } from '../stats/streak';
+import { useSettings } from '../settings/settings';
 import type { LearnItem } from '../learning/srs';
 import { computeForecast } from '../stats/forecast';
 import { scopeData, trainableStreets } from '../data/scope';
@@ -14,6 +16,7 @@ import { HeatPreview } from '../components/HeatPreview';
 import { StreetOfDay } from '../components/StreetOfDay';
 import { ForecastCard } from '../components/ForecastCard';
 import { BackupStatus } from '../components/BackupStatus';
+import { BackupLinkCta } from '../components/BackupLink';
 import { backupManager, externalOpenSupported, previewRestore } from '../storage/backup';
 import { RUN_INFO, runProgress, useActiveRuns } from '../learning/sessionStore';
 
@@ -27,6 +30,7 @@ export function Dashboard() {
   const [raw, setRaw] = useState<{ items: LearnItem[]; attempts: Attempt[]; sessions: Session[] } | null>(null);
   const [rev, setRev] = useState(0);
   const runs = useActiveRuns();
+  const { settings } = useSettings();
   const dailyRun = runs.find((r) => r.key === 'daily');
   const daily = dailyRun ? { step: Math.max(0, dailyRun.i) + 1, total: dailyRun.steps.length } : null;
   const others = runs.filter((r) => r.key !== 'daily');
@@ -58,6 +62,8 @@ export function Dashboard() {
       weak: weakestItems(scoped.items, undefined, 4),
       forecast: computeForecast(ds, area, scoped.attempts),
       hasData: raw.attempts.length > 0,
+      // Serie gilt fürs ganze Training, unabhängig vom gewählten Gebiet
+      streak: computeStreak(raw.attempts),
     };
   }, [ds, raw, area, ready]);
   if (error) return <ErrorBox>{error}</ErrorBox>;
@@ -85,6 +91,7 @@ export function Dashboard() {
         <div className="hero-area">
           <AreaSelect ds={ds} value={areaKey} onChange={setAreaKey} />
         </div>
+        {settings.streak && <StreakFlame s={view.streak} />}
       </div>
       {others.length > 0 && (
         <section className="card running-runs" data-testid="running-runs">
@@ -105,6 +112,7 @@ export function Dashboard() {
         </section>
       )}
       <BackupStatus hasData={view.hasData} />
+      <BackupLinkCta hasData={view.hasData} />
       {!view.hasData && <RecoveryHint />}
       <ForecastCard f={forecast} areaName={areaName} />
       <HeatPreview ds={ds} area={area} />
@@ -113,7 +121,6 @@ export function Dashboard() {
         <Stat label="Straßen geübt" value={view.trained} sub={`von ${view.total}`} />
         <Stat label="Heute fällig" value={ov.dueToday} />
         <Stat label="Trefferquote 30 Tage" value={pct(ov.accuracy)} />
-        <Stat label="Trainingsserie" value={`${ov.streakDays} ${ov.streakDays === 1 ? 'Tag' : 'Tage'}`} />
       </div>
       {weak.length > 0 && (
         <section className="card">
@@ -215,6 +222,31 @@ function RecoveryHint() {
       <p className="muted">
         <Link to="/einstellungen#backup">Lernstand aus einer Sicherung wiederherstellen</Link>
       </p>
+    </div>
+  );
+}
+
+/** Trainingsserie als Flamme: leuchtet, wenn heute schon trainiert wurde; sonst Hinweis, was heute noch fehlt */
+function StreakFlame({ s }: { s: Streak }) {
+  const lit = s.todayDone;
+  const text = lit
+    ? 'Heute geschafft'
+    : s.current > 0
+      ? `Heute noch ${s.need} ${s.need === 1 ? 'Antwort' : 'Antworten'}, um die Serie zu halten`
+      : `${STREAK_MIN} Antworten an einem Tag starten eine Serie${s.todayCount ? ` · heute ${s.todayCount}/${STREAK_MIN}` : ''}`;
+  return (
+    <div className={`streak ${lit ? 'lit' : s.current > 0 ? 'pending' : 'off'}`} data-testid="streak" title={`Trainingsserie: Tage in Folge mit mindestens ${STREAK_MIN} Antworten (Routen und Simulation zählen dreifach). Rekord: ${s.best} ${s.best === 1 ? 'Tag' : 'Tage'}.`}>
+      <svg className="streak-flame" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
+        <path d="M12 2c1 3.2-.6 5.1-2 6.8C8.6 10.5 7 12.3 7 15a5 5 0 0 0 10 0c0-2.1-1-3.8-2.1-5.1.1 1.6-.5 2.8-1.6 3.4.4-3.9-.6-8.2-1.3-11.3z" />
+        <path className="streak-core" d="M12 21a2.6 2.6 0 0 1-2.6-2.6c0-1.5 1-2.6 2-3.6.2 1 .8 1.6 1.6 2 .1-.6.4-1.1.9-1.5.5.9.7 1.8.7 2.8A2.6 2.6 0 0 1 12 21z" />
+      </svg>
+      <span className="streak-main">
+        <strong data-testid="streak-days">{s.current}</strong> {s.current === 1 ? 'Tag' : 'Tage'} in Folge
+        <span className="streak-sub muted small">
+          {text}
+          {s.best > s.current ? ` · Rekord ${s.best}` : ''}
+        </span>
+      </span>
     </div>
   );
 }

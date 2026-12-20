@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Orientation } from '../settings/settings';
+import { FullscreenButton, useChromeBar } from '../map/chrome';
+import { useSettings } from '../settings/settings';
 
 export function Segmented<T extends string | number>(props: { value: T; options: { value: T; label: string; title?: string }[]; onChange: (v: T) => void; ariaLabel: string; small?: boolean }) {
   return (
@@ -63,36 +64,42 @@ export function ErrorBox({ children }: { children: ReactNode }) {
   );
 }
 
-/** Kompass-/Orientierungsleiste für Karten */
-export function OrientationBar(props: { mode: Orientation; onMode: (m: Orientation) => void; headingAvailable: boolean; headingLabel?: string; onRotate?: (delta: number) => void; imagery?: boolean; onImagery?: (v: boolean) => void }) {
+/**
+ * Kartenleiste oben links: Vollbild, ggf. „Richtung oben“ und Luftbild/Karte.
+ * Drehen geht mit zwei Fingern (bzw. Rechtsklick-Ziehen); der Kompass rechts stellt Norden wieder nach oben.
+ */
+export function OrientationBar(props: { headingLabel?: string; onHeading?: () => void; imagery?: boolean; onImagery?: (v: boolean) => void }) {
+  useChromeBar();
   return (
     <div className="orient-bar">
-      <Segmented<Orientation>
-        small
-        ariaLabel="Kartenausrichtung"
-        value={props.mode}
-        onChange={props.onMode}
-        options={[
-          { value: 'north', label: 'N oben', title: 'Norden oben' },
-          ...(props.headingAvailable ? [{ value: 'heading' as Orientation, label: props.headingLabel ?? 'Richtung oben', title: 'Fahrt-/Blickrichtung oben' }] : []),
-          { value: 'manual', label: 'Drehen', title: 'Manuell drehen (zwei Finger oder Tasten)' },
-        ]}
-      />
+      <FullscreenButton />
+      {props.onHeading && (
+        <button type="button" className="icon-btn heading-btn" onClick={props.onHeading} title={`${props.headingLabel ?? 'Richtung'} nach oben drehen`} aria-label={`${props.headingLabel ?? 'Richtung'} oben`} data-testid="heading-up">
+          ↑ {props.headingLabel ?? 'Richtung'}
+        </button>
+      )}
       {props.onImagery && (
         <button type="button" className={`icon-btn imagery-btn ${props.imagery ? 'on' : ''}`} aria-pressed={!!props.imagery} onClick={() => props.onImagery!(!props.imagery)} title="Luftbild ein/aus" data-testid="imagery-toggle">
           {props.imagery ? 'Karte' : 'Luftbild'}
         </button>
       )}
-      {props.mode === 'manual' && props.onRotate && (
-        <span className="rot-buttons">
-          <button type="button" className="icon-btn" aria-label="15° nach links drehen" onClick={() => props.onRotate!(-15)}>
-            ⟲
-          </button>
-          <button type="button" className="icon-btn" aria-label="15° nach rechts drehen" onClick={() => props.onRotate!(15)}>
-            ⟳
-          </button>
-        </span>
-      )}
+    </div>
+  );
+}
+
+/**
+ * Bedienhinweis in einer Aufgabe (z. B. „Tippe auf die Karte …“). Lässt sich in den Einstellungen oder direkt
+ * mit „×“ ausblenden (gilt dann für alle Bedienhinweise, bis er in den Einstellungen wieder eingeschaltet wird).
+ */
+export function Hint(props: { children: ReactNode; testId?: string }) {
+  const { settings, update } = useSettings();
+  if (!settings.showHints) return null;
+  return (
+    <div className="task-hint op-hint" data-testid={props.testId ?? 'op-hint'}>
+      <span>{props.children}</span>
+      <button type="button" className="hint-x" aria-label="Bedienhinweise ausblenden" title="Bedienhinweise ausblenden – in den Einstellungen (Training) wieder einschaltbar" onClick={() => update({ showHints: false })}>
+        ×
+      </button>
     </div>
   );
 }

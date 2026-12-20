@@ -20,7 +20,6 @@ export interface Overview {
   accuracy: number;
   avgMs: number;
   weekMinutes: number;
-  streakDays: number;
   byKind: Record<ItemKind, { items: number; accuracy: number; secure: number }>;
 }
 
@@ -35,15 +34,6 @@ export function overview(ds: Dataset, items: LearnItem[], attempts: Attempt[], s
   const quizRecent = recent.filter((a) => a.module === 'quiz');
   const avgMs = quizRecent.length ? quizRecent.reduce((s, a) => s + a.ms, 0) / quizRecent.length : NaN;
   const weekMs = sessions.filter((s) => s.start > now - 7 * DAY).reduce((a, s) => a + Math.max(s.activeMs, 0), 0);
-  // Serie: aufeinanderfolgende Tage mit mindestens einer Antwort (heute oder gestern beginnend)
-  const days = new Set(attempts.map((a) => dayKey(a.ts)));
-  let streak = 0;
-  let d = now;
-  if (!days.has(dayKey(d))) d -= DAY;
-  while (days.has(dayKey(d))) {
-    streak++;
-    d -= DAY;
-  }
   const byKind = Object.fromEntries(
     kinds.map((k) => {
       const list = items.filter((i) => i.kind === k);
@@ -61,7 +51,6 @@ export function overview(ds: Dataset, items: LearnItem[], attempts: Attempt[], s
     accuracy,
     avgMs,
     weekMinutes: Math.round(weekMs / 60000),
-    streakDays: streak,
     byKind,
   };
 }
@@ -127,22 +116,35 @@ export function errorPatterns(items: LearnItem[]) {
 }
 
 
-/** Selbstständig gelöst vs. mit Tipp (letzte `days` Tage), je Modul */
+/**
+ * Ergebnisarten der letzten `days` Tage, je Bereich:
+ *  - sicher gewusst: richtig (≥ 70 %) ohne Tipp
+ *  - mit Hilfe gelöst: richtig mit mindestens einem Tipp
+ *  - unbekannt markiert: „Weiß nicht“/„Nie gehört“ oder Tipp lange gedrückt (`marked`: davon per langem Druck)
+ *  - falsch: alles übrige (auch teilweise richtig, Zeit abgelaufen)
+ * Dazu die Tippnutzung (Antworten mit Tipp, Zahl der aufgedeckten Tipps).
+ */
 export function tipUsage(attempts: Attempt[], days = 30, now = Date.now()) {
   const since = now - days * 86400000;
-  const rows = new Map<string, { module: string; total: number; tipped: number; selfOk: number; tipOk: number; giveUp: number }>();
+  type Row = { module: string; total: number; tipped: number; tipsUsed: number; selfOk: number; tipOk: number; giveUp: number; marked: number; wrong: number };
+  const rows = new Map<string, Row>();
   for (const a of attempts) {
     if (a.ts < since) continue;
-    const d = (a.detail ?? {}) as { tipCost?: number; giveUp?: string };
-    const r = rows.get(a.module) ?? { module: a.module, total: 0, tipped: 0, selfOk: 0, tipOk: 0, giveUp: 0 };
+    const d = (a.detail ?? {}) as { tipCost?: number; tips?: unknown[]; giveUp?: string; marked?: string };
+    const r = rows.get(a.module) ?? { module: a.module, total: 0, tipped: 0, tipsUsed: 0, selfOk: 0, tipOk: 0, giveUp: 0, marked: 0, wrong: 0 };
     r.total++;
     const tipped = typeof d.tipCost === 'number' && d.tipCost > 0;
-    if (tipped) r.tipped++;
-    if (a.score >= 0.7) {
+    if (tipped) {
+      r.tipped++;
+      r.tipsUsed += Array.isArray(d.tips) ? d.tips.length : 1;
+    }
+    if (d.giveUp) {
+      r.giveUp++;
+      if (d.marked) r.marked++;
+    } else if (a.score >= 0.7) {
       if (tipped) r.tipOk++;
       else r.selfOk++;
-    }
-    if (d.giveUp) r.giveUp++;
+    } else r.wrong++;
     rows.set(a.module, r);
   }
   return [...rows.values()].sort((x, y) => y.total - x.total);

@@ -19,12 +19,14 @@ import { FocusPage } from './pages/FocusPage';
 import { StartPointsPage } from './pages/StartPointsPage';
 import { ImagesPage } from './pages/ImagesPage';
 import { NeighborhoodPage } from './pages/NeighborhoodPage';
+import { ResumeOnStart } from './app/ResumeOnStart';
 
 export default function App() {
   return (
     <SettingsProvider>
       {/* HashRouter: funktioniert auf jedem statischen Hosting (z. B. GitHub Pages) und offline */}
       <HashRouter>
+        <ResumeOnStart />
         <Layout>
           <Routes>
             <Route path="/" element={<Dashboard />} />

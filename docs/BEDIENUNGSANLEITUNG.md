@@ -7,7 +7,7 @@
 3. Oben steht „Schritt x/y“ und darunter die Begründung; mit „Überspringen“ geht es zum nächsten Schritt.
 4. Am Ende siehst du die Ergebnisse. Fällige Wiederholungen werden automatisch eingeplant.
 
-Die Startseite zeigt außerdem den **Sicherungsstatus** (siehe „Datensicherung“) und die **Lernprognose** für dein Trainingsgebiet.
+Die Startseite zeigt außerdem den **Sicherungsstatus** (siehe „Datensicherung“), die **Lernprognose** für dein Trainingsgebiet und deine **Trainingsserie** als Flamme: Sie zählt die Tage in Folge mit mindestens 5 Antworten (Routen und Simulation zählen dreifach). Die Flamme leuchtet, sobald du heute genug geübt hast; sonst steht dort, wie viele Antworten heute noch fehlen. Daneben steht dein Rekord.
 
 **Unterbrechen ist jederzeit möglich:** Tippst du versehentlich auf einen anderen Menüpunkt, bleibt das Tagestraining unverändert im Hintergrund – am Menüpunkt „Training“ erscheint ein Punkt, und dort bzw. auf der Startseite steht **„Tagestraining fortsetzen“**. Auch nach dem Neuladen, einem geschlossenen Tab oder wenn das Handy die App beendet, geht es an derselben Stelle weiter (Schritt, Aufgabe, bereits gegebene und noch nicht gewertete Antworten, eingetippte Straßennamen). Bereits gewertete Antworten werden dabei nie ein zweites Mal gezählt.
 * Oben: „Warum?“ zeigt die Begründung des Schritts, „Überspringen“ den nächsten Schritt, „Beenden“ schließt das Training ab (Antworten bleiben gespeichert).
@@ -22,6 +22,9 @@ Die Startseite zeigt außerdem den **Sicherungsstatus** (siehe „Datensicherung
 * Eine gewählte Antwort wird nach der kurzen Bedenkzeit gewertet – auch dann, wenn du die Seite währenddessen verlässt oder in eine andere App wechselst. Die Rückmeldung (richtig/falsch/nicht rechtzeitig) erscheint sofort; gespeichert wird im Hintergrund. Klappt das Speichern ausnahmsweise nicht, wird die Antwort sicher zwischengelagert und automatisch nachgetragen (Hinweis oben).
 * **Neue App-Version:** Die App lädt sich nicht mehr von selbst neu. Oben erscheint „Neue Version verfügbar – Jetzt aktualisieren“; sonst wird die neue Version beim nächsten vollständigen Start aktiv.
 * Herunterziehen der Seite lädt die App nicht mehr versehentlich neu.
+* **Wieder öffnen = weitermachen:** Öffnest du die App neu, wird das zuletzt unterbrochene Training (bis 4 Stunden danach) direkt fortgesetzt. Abschaltbar unter Einstellungen → Training.
+* Ist ein Zwischenstand ausnahmsweise beschädigt oder passt nicht mehr zu den Kartendaten (z. B. nach einem Daten-Update), wird er verworfen – die App startet dann normal, alle schon gewerteten Antworten bleiben gespeichert.
+* **Automatisch weiter:** Nach der Rückmeldung startet die nächste Aufgabe nach einigen Sekunden von selbst (Balken im Knopf). Berührst du die Karte oder die Rückmeldung, hält der Countdown an; „Nächste Aufgabe“ geht sofort weiter. Einstellbar (aus, 4, 6, 10 s) unter Einstellungen → Training.
 
 ## Nachbarstraßen (Training → Lernen)
 
@@ -34,7 +37,8 @@ Trainiert gezielt Straßen, die man leicht verwechselt, weil sie direkt nebenein
 ## Antworten und Karte
 
 * Antwortmöglichkeiten, Eingaben und Rückmeldungen stehen **unter der Karte** (Smartphone hochkant) bzw. **rechts daneben** (Querformat, Tablet, PC) – sie verdecken die Karte nie. Lange Listen scrollen in ihrem eigenen Bereich, die Karte behält ihre Größe.
-* **Karte maximieren** (Symbol mit vier Ecken unter dem Zoom): Die Karte füllt den Bildschirm, die Antworten bleiben als Leiste unten (PC: rechts) erreichbar. Mit **„Antworten ▾“** blendest du sie aus, um die ganze Karte zu sehen, mit „Antworten ▴“ wieder ein. Zurück-Taste, Esc oder das Verkleinern-Symbol beenden die Maximierung; Aufgabe und Eingaben bleiben erhalten.
+* **Vollbild** (Symbol mit vier Ecken oben links auf der Karte): Der Trainingsbereich füllt den ganzen Bildschirm (auf Android ohne Statusleiste), Aufgabe und Antworten bleiben neben bzw. unter der Karte. Zurück-Taste, Esc oder erneutes Tippen beenden das Vollbild; Aufgabe, Eingaben und Kartenausschnitt bleiben erhalten.
+* **Bedienhinweise** (z. B. „Tippe auf die Karte, wo du die Straße vermutest …“) lassen sich mit dem „×“ an einem Hinweis oder unter Einstellungen → Training ausblenden (gilt dann für alle Bedienhinweise, dort wieder einschaltbar) – das schafft Platz für die Karte.
 * Bei mehreren Tipps ist nur der neueste ausgeschrieben; „+N frühere Tipps“ blendet die übrigen ein.
 * Alle Antwortmöglichkeiten sind immer vollständig zu sehen. Lange Antworten (z. B. mehrere Straßennamen) stehen untereinander. Im Querformat steht alles in der rechten Spalte; reicht der Platz einmal nicht (z. B. nach einem Tipp), lässt sich die Spalte verschieben – die Karte bleibt stehen.
 * **Luftbild mit Straßen:** Im Luftbild ist das Straßennetz als feine Linien eingezeichnet (Hauptstraßen gelb, übrige weiß, Wege grau; ohne Namen, in der Stadtübersicht nur Hauptstraßen). Abschaltbar unter Einstellungen → „Straßen über dem Luftbild einzeichnen“.
@@ -57,7 +61,9 @@ Schutzmechanismen:
 
 ### Vorhandene Sicherungsdatei verknüpfen (empfohlen)
 
-Hast du bereits eine Sicherungsdatei (z. B. früher über „Herunterladen“ gespeichert): Einstellungen → Datensicherung → **„Vorhandene Sicherungsdatei verknüpfen“** → Datei auswählen → beim Nachfragen „Bearbeiten erlauben“. Dann:
+Solange keine gültige Sicherungsdatei verknüpft ist (oder die verknüpfte Datei gelöscht/ungültig wurde), erinnert die Startseite mit **„Sicherungsdatei verknüpfen“** daran; nach dem Verknüpfen verschwindet der Hinweis.
+
+Hast du bereits eine Sicherungsdatei (z. B. früher über „Herunterladen“ gespeichert): Startseite oder Einstellungen → Datensicherung → **„Vorhandene Sicherungsdatei verknüpfen“** → Datei auswählen → beim Nachfragen „Bearbeiten erlauben“. Dann:
 1. Alles, was nur in der Datei steht, wird übernommen (auch alte Dateiformate) – hier vorhandene Antworten bleiben.
 2. Eine Kopie des bisherigen Datei-Inhalts wird auf dem Gerät abgelegt („Inhalt der Sicherungsdatei vor der Verknüpfung“ unter „Wiederherstellen …“).
 3. Ab jetzt wird genau diese Datei nach jeder Änderung automatisch aktualisiert.
@@ -90,13 +96,20 @@ Einstellungen → Datensicherung → **„Wiederherstellen …“** → Quelle w
 
 * Jeden Tag eine andere Straße, für den ganzen Tag gleich; gezeigte Straßen kommen ein Jahr lang nicht wieder.
 * Erst selbst überlegen, wo sie liegt – dann „Auf der Karte zeigen“ oder „Jetzt üben“.
-* Die Namensherkunft steht nur da, wo sie in OpenStreetMap/Wikidata belegt ist (derzeit rund 50 Straßen). Sonst zeigt die Karte nur geprüfte Fakten aus den Geodaten (Lage, Länge, Verlauf, Querstraßen).
+* **Namensgeber:** „Benannt nach …“ mit Lebensdaten und Kurzbeschreibung. Das Kästchen dahinter sagt, wie sicher die Angabe ist:
+  * **belegt** – die Namensherkunft ist für genau diese Straße in OpenStreetMap oder im Wikidata-Eintrag der Straße hinterlegt.
+  * **unsicher** – „Vermutlich benannt nach …“: Die Person wurde nur über den gleichen Namen gefunden (einzige gleichnamige Person mit Bezug zu Bielefeld oder mit Abstand bekannteste). Antippen/Darüberfahren zeigt den Grund.
+* **„Mehr zur Person“** klappt Geburt (Datum, Ort), Tod und Tätigkeit (aus Wikidata) auf – mit Links zu Wikidata und, falls vorhanden, zum Wikipedia-Artikel. Ist beim Datenaufbau eine Wikipedia-Kurzfassung verfügbar, steht sie mit Quellenangabe dabei.
+* Örtliche Fakten aus den Geodaten: Lage, Länge, Verlauf, Querstraßen, Einbahnstraße, Sackgasse, Kreisverkehr, Anzahl der Anschlüsse, frühere Namen. Bei Flurnamen (Siek, Kamp, Brede, Brink, Heide …) steht die **allgemeine Wortbedeutung** – ausdrücklich nicht als Beleg, warum genau diese Straße so heißt.
+* Es steht nur da, was die Quellen hergeben (Quellenzeile unten). Fehlt eine Angabe, bleibt sie weg – es wird nichts ergänzt.
 
 ## Tipps (💡)
 
 * Oben rechts in vielen Aufgaben. Jeder Druck deckt den nächsten, etwas deutlicheren Tipp auf – erst Umgebung (z. B. Bezirk), dann Zusammenhang (Querstraße), dann ein Kreis auf der Karte bzw. Antworten ausgeblendet, bei Namen zuletzt Buchstaben („F••••••••-E••••-Straße“).
 * Jeder Tipp kostet 10–25 % der Punkte (insgesamt höchstens 50 %). Mit Tipp gelöste Aufgaben zählen nicht als „selbstständig gelöst“ – „gefestigt“ wird eine Straße nur ohne Tipp. Fortschritt → „Selbstständig oder mit Tipp“ zeigt den Anteil.
 * Tipps lassen sich in den Einstellungen abschalten. In Simulationsstufe 7 gibt es bewusst keine.
+* **Lange drücken (ca. 1 Sekunde, der Ring füllt sich) = „unbekannt“** (Straßenquiz, Kreuzungen & Netz, Nachbarstraßen): Die Lösung wird gezeigt, die Aufgabe zählt als unbekannt (0 Punkte, kein Fehler im Sinne einer Verwechslung) und kommt einige Aufgaben später noch einmal („Wiederholung“). Ein kurzer Druck bleibt ein normaler Tipp.
+* Fortschritt → Ergebnisarten trennt **sicher** (ohne Hilfe richtig), **mit Hilfe** (richtig mit Tipp), **unbekannt** (lang gedrückt bzw. „Weiß nicht“) und **falsch**, dazu die Zahl der Tipps.
 
 ## Weiß nicht
 
@@ -108,9 +121,9 @@ Einstellungen → Datensicherung → **„Wiederherstellen …“** → Quelle w
 * Beim Start (Quiz, Kreuzungen, Simulation) oder in den Einstellungen: **„Nach jeder Aufgabe“** – Lösung sofort, ältere Aufgaben nur noch ansehen (sonst würde die Lösung die Bewertung verfälschen). **„Am Ende (änderbar)“** – Antworten bleiben bis „Serie auswerten“ änderbar; jede Aufgabe wird genau einmal gewertet.
 * Streckenverfolgung (Stufe 4/6): Zwischenfragen werden sofort aufgelöst, der Verlauf links zeigt die bisherigen Anweisungen; Stufe 7 bewusst ohne Verlauf.
 
-## Karte maximieren
+## Vollbild
 
-* Schaltfläche mit den vier Ecken rechts unter dem Zoom. Die Karte füllt dann den ganzen Bildschirm; oben bleibt die Aufgabe als Kurzzeile, unten die Zeichen-/Rückgängig-Leiste. „Verkleinern“, die Zurück-Taste des Handys oder Esc kehren zurück – nichts geht verloren.
+* Schaltfläche mit den vier Ecken oben links auf der Karte (dort, wo früher die Drehknöpfe waren). Der Trainingsbereich füllt den ganzen Bildschirm; die Zurück-Taste des Handys, Esc oder erneutes Tippen beenden das Vollbild – nichts geht verloren.
 * Zusätzlich lässt sich das Ergebnisfeld der Routen mit ▾ einklappen.
 
 ## Straßenfoto falsch zugeordnet?
@@ -163,7 +176,7 @@ Einstellungen → Datensicherung → **„Wiederherstellen …“** → Quelle w
 | 3 Kreuzungsvorausschau | Du kennst Straße und FR: nächste Querstraße und wohin du beim Abbiegen kommst |
 | 4 Orientierung ohne Karte | Streckenbeschreibung mit Namen lesen → Endpunkt auf der Karte tippen |
 | 5 Route im Kopf | Start/Ziel nur als Namen → Straßenfolge eingeben → Prüfung auf der Karte |
-| 6 Streckenverfolgung | Fahranweisungen ohne Namen; zwischendurch „Auf welcher Straße bist du?“ und „Himmelsrichtung?“; am Ende Position tippen |
+| 6 Streckenverfolgung | Fahranweisungen ohne Namen, nach Kreuzungen und Einmündungen („Nimm die dritte Straße rechts“, „Du überquerst eine Kreuzung und biegst an der darauffolgenden links ab“, „Am Ende der Straße rechts“, „Im Kreisverkehr die zweite Ausfahrt“; bei langen Stücken zusätzlich „nach ca. … m“); zwischendurch „Auf welcher Straße bist du?“ und „Himmelsrichtung?“; am Ende Position tippen |
 | 7 Schwierig | längere Strecke, keine Vorschläge, kein Verlauf – empfohlen ab 150 trainierten Straßen und ≥ 60 % in Simulationen |
 
 **Komplett-Simulation** (wie bisher):
@@ -179,14 +192,25 @@ Mit dem Knopf „Luftbild/Karte“ oben links wechselst du die Ansicht. Mit eine
 
 **Falsch eingegebene Straßen:** Bei Freitext-Antworten zeigt die Karte nach der Auswertung die gesuchte Straße (grün) und deine Eingabe (rot gestrichelt) gemeinsam, mit kürzestem Abstand und Lage. Ist deine Eingabe nicht eindeutig einer Straße zuzuordnen, steht das dabei – es wird dann nichts geraten.
 
-## Karte drehen
+## Navigationssimulation (Simulation → „Navigationssimulation“)
 
-Oben links auf jeder Trainingskarte:
+1. Stufe wählen: **Nah** (ca. 0,7–1,6 km), **Mittel** (1,5–3,2 km) oder **Weit** (3–6,5 km); optional „Straßennamen an Abzweigen zeigen“.
+2. Du stehst irgendwo im Trainingsgebiet (Pfeil = Fahrtrichtung). Oben steht nur der **Name der Zielstraße**.
+3. An jeder Kreuzung/Einmündung mit mehreren erlaubten Richtungen wählst du die Richtung (von links nach rechts sortiert, z. B. „↰ links“, „↑ geradeaus“). Die Fahrt läuft dann automatisch bis zur nächsten Entscheidung weiter; die Karte folgt in Fahrtrichtung.
+4. **„Sonstiges“:**
+   * *Geradeaus bis …* – Straßenname eintippen (mit Vorschlägen): Du fährst geradeaus, bis diese Straße kreuzt. Geht das nicht (Straße liegt nicht auf dem geraden Weg, Sackgasse, Abbiegen nötig), steht dort, warum.
+   * *Über n Kreuzungen geradeaus*, *Wenden* (nur wo erlaubt), *Zurück zur vorherigen Straße*.
+   * Tipps: *Richtung zum Ziel* (Himmelsrichtung und Luftlinie) oder *Beste Richtung* (markiert die beste Option) – zählen als Hilfe.
+   * *Rückgängig* nimmt die letzte Entscheidung zurück; *Aufgeben* zeigt den restlichen Weg.
+5. Ergebnis: Ziel erreicht, gefahrene Strecke im Vergleich zur kürzesten erlaubten Strecke (Einbahnstraßen, Abbiegeverbote, kein Wenden), richtige/falsche Entscheidungen, Rückgängig und Hilfen. Eine Entscheidung gilt als richtig, wenn sie den Weg nicht nennenswert verlängert. Auf der Karte: idealer Weg grün gestrichelt, Zielstraße rot.
+6. Eine laufende Navigation wird gespeichert und nach dem Neuladen fortgesetzt. Die Gesamtstatistik steht auf der Karte der Stufe.
 
-* **N oben** – Norden oben, die Karte dreht sich nicht versehentlich.
-* **Richtung oben** (Route: „Ziel oben“, Simulation: „Blickrichtung“) – Karte zeigt in Fahrtrichtung.
-* **Drehen** – frei drehen mit zwei Fingern oder den Tasten ⟲ ⟳.
-* Der **Kompass** oben rechts stellt jederzeit Norden wieder her.
+## Karte: Gesten und Ausrichtung
+
+* **Doppeltippen** vergrößert an dieser Stelle – es gibt dabei **keine** Antwort. Ein einfacher Tipp gilt erst nach einem kurzen Moment als Antwort.
+* **Zwei-Finger-Tipp** verkleinert. **Zwei Finger** zoomen, verschieben und drehen.
+* **Doppeltippen, halten und ziehen**: nach oben = vergrößern, nach unten = verkleinern (umkehrbar unter Einstellungen → „Bedienung der Karte“).
+* Oben links auf der Trainingskarte: **Vollbild**, wo sinnvoll **„↑ Richtung“** (Route: Ziel, Simulation: Blickrichtung – dreht die Karte in Fahrtrichtung) und **Luftbild/Karte**. Der **Kompass** oben rechts stellt jederzeit Norden wieder her. Die früheren Dreh-Tasten sind durch den Vollbild-Knopf ersetzt; gedreht wird mit zwei Fingern.
 
 ## Kreuzungstraining & Stadtbezirke
 

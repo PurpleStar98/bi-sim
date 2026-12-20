@@ -10,7 +10,8 @@ import { tipsFindStreet } from '../learning/tips';
 import { MapView, type MapHandle } from '../map/MapView';
 import { drawTips } from '../map/overlays';
 import { useOrientation } from '../map/useOrientation';
-import { Countdown, OrientationBar } from '../components/ui';
+import { Countdown, Hint, OrientationBar } from '../components/ui';
+import { NextButton } from '../components/NextButton';
 import { UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
 import { SubtaskNav, toneOfScore, useAnswerSaver, useSeries, type SaveFields, type SubStatus } from '../components/SubtaskNav';
@@ -30,7 +31,7 @@ interface Props {
   hideLabels?: number[];
 }
 
-type Result = StreetAnswer & { tap: LngLat; timeout?: boolean; final: number; raw: number };
+type Result = StreetAnswer & { tap: LngLat; timeout?: boolean; final: number; raw: number; unknown?: boolean };
 interface Entry extends SaveFields {
   /** Lernstand nach dem Speichern (für die Anzeige „nächste Wiederholung“) */
   item?: LearnItem;
@@ -39,6 +40,10 @@ interface Entry extends SaveFields {
   ms?: number;
   timeout?: boolean;
   tipsN?: number;
+  /** per langem Druck auf „Tipp“ als unbekannt markiert */
+  unknown?: boolean;
+  /** an dieser Stelle steht die Wiederholung einer als unbekannt markierten Straße */
+  retry?: boolean;
   res?: Result;
 }
 
@@ -57,7 +62,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
   const shownAt = useRef<number[]>([]);
   const session = useSessionLog('quiz');
   const orient = useOrientation(handle, null);
-  const street = streets[idx];
+  const street = streets[series.baseOf(idx)];
   const entry = entries[idx] ?? {};
   const undo = useDelayedCommit();
   const saveAnswer = useAnswerSaver(series);
@@ -121,15 +126,17 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
    * nicht mehr fest.
    */
   const evaluate = (i: number, e: Entry): void => {
-    const s = streets[i];
+    const s = streets[series.baseOf(i)];
     if (!s || entries[i]?.res || evaluating.current.has(i)) return;
     evaluating.current.add(i);
     try {
       const ms = e.ms ?? 20000;
       const tol = hitTolerance(e.mpp ?? 3);
-      const base: StreetAnswer & { tap: LngLat; timeout?: boolean } = e.tap
-        ? { ...scoreStreetAnswer(ds, s, e.tap, tol), tap: e.tap }
-        : { dist: Infinity, nearest: s.c, score: 0, grade: 'daneben', gradeLabel: e.timeout ? 'Zeit abgelaufen – nicht rechtzeitig beantwortet' : 'Nicht beantwortet', tap: s.c, timeout: true, errorType: e.timeout ? 'zeit' : 'ausgelassen' };
+      const base: StreetAnswer & { tap: LngLat; timeout?: boolean; unknown?: boolean } = e.unknown
+        ? { dist: Infinity, nearest: s.c, score: 0, grade: 'daneben', gradeLabel: 'Als unbekannt markiert – hier liegt die Straße', tap: s.c, timeout: true, unknown: true, errorType: 'unbekannt' }
+        : e.tap
+          ? { ...scoreStreetAnswer(ds, s, e.tap, tol), tap: e.tap }
+          : { dist: Infinity, nearest: s.c, score: 0, grade: 'daneben', gradeLabel: e.timeout ? 'Zeit abgelaufen – nicht rechtzeitig beantwortet' : 'Nicht beantwortet', tap: s.c, timeout: true, errorType: e.timeout ? 'zeit' : 'ausgelassen' };
       const t = makeTipsCtl(settings.tipsEnabled ? tipsFindStreet(ds, s, { areaDistricts: area?.districts, known, area }) : [], e.tipsN ?? 0, () => {});
       const final = t.apply(base.score);
       series.patch(i, { ...(e.tap ? { tap: e.tap, mpp: e.mpp, ms } : {}), res: { ...base, final, raw: base.score } });
@@ -138,7 +145,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
         i,
         {
           id: streetItemId(s.id), kind: 'street', ref: s.id, label: ds.streetLabel(s), district: ds.primaryDistrict(s) ?? undefined,
-          module: 'quiz', score: final, dedupeKey: answerKey(`q${i}`), ms, slowMs: 20000, errorType: base.errorType, detail: { dist: Number.isFinite(base.dist) ? Math.round(base.dist) : null, ...t.detail(base.score) },
+          module: 'quiz', score: final, dedupeKey: answerKey(`q${i}`), ms, slowMs: 20000, errorType: base.errorType, detail: { dist: Number.isFinite(base.dist) ? Math.round(base.dist) : null, ...t.detail(base.score), ...(e.unknown ? { giveUp: 'unbekannt', marked: 'lang' } : {}), ...(entries[i]?.retry ? { retry: true } : {}) },
         },
         (item) => ({ item }),
       );
@@ -166,18 +173,30 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
     }, () => handle?.clear('tap-pending'));
   };
 
+  /** Tipp lange gedrückt: Straße als unbekannt markieren, Lösung zeigen, nach einigen Aufgaben erneut fragen */
+  const markUnknown = () => {
+    if (!street || locked) return;
+    if (undo.isPending) undo.cancel();
+    handle?.clear('tap-pending');
+    const i = idx;
+    const ms = performance.now() - (shownAt.current[i] ?? performance.now());
+    evaluate(i, { ...entry, tap: undefined, unknown: true, ms: entry.ms ?? ms });
+    const p = series.requeue(i);
+    if (p !== null) series.patch(p, { retry: true });
+  };
+
   const finish = async () => {
     if (done.current) return;
     done.current = true;
     await session.finish();
-    const r = streets.map((s, i) => ({ s, res: entries[i]?.res })).filter((x) => x.res);
+    const r = Array.from({ length: series.n }, (_, i) => ({ s: streets[series.baseOf(i)], res: entries[i]?.res })).filter((x) => x.s && x.res);
     const results = r.map(({ s, res }) => ({ label: ds.streetLabel(s), score: res!.final, detail: res!.timeout ? res!.gradeLabel : formatDistance(res!.dist) }));
     onDone({ count: results.length, avgScore: results.reduce((a, b) => a + b.score, 0) / Math.max(1, results.length), results });
   };
 
   /** Modus „ende“: alle Antworten werten (nicht erreichte Aufgaben bleiben ungewertet) */
   const evaluateAll = async () => {
-    for (let i = 0; i < streets.length; i++) if (i <= series.frontier) await evaluate(i, entries[i] ?? {});
+    for (let i = 0; i < series.n; i++) if (i <= series.frontier) await evaluate(i, entries[i] ?? {});
     series.setEvaluated(true);
     series.go(0);
   };
@@ -192,40 +211,43 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
 
   if (!street) return <p className="muted">Keine Straßen für diese Auswahl gefunden.</p>;
   const toneOf = (g: string) => (g === 'treffer' || g === 'sehr-nah' ? 'ok' : g === 'nah' || g === 'gegend' ? 'warn' : 'bad');
-  const status: SubStatus[] = streets.map((_, i) => {
+  const status: SubStatus[] = Array.from({ length: series.n }, (_, i) => {
     const e = entries[i];
     if (e?.res) return toneOfScore(e.res.final);
     return e?.tap ? 'answered' : 'open';
   });
   const reviewing = mode === 'sofort' && idx < series.frontier;
   const answered = entries.filter((e) => e?.tap || e?.res).length;
+  // als unbekannt markierte Straße wird später in der Serie wiederholt
+  const again = Array.from({ length: series.n }, (_, k) => k).some((k) => k > idx && series.baseOf(k) === series.baseOf(idx));
   const res = entry.res;
   return (
     <div className={`trainer ${embedded ? 'embedded' : ''}`}>
       <div className="task-bar">
         <div className="task-meta">
           <span className="pill">
-            {idx + 1} / {streets.length}
+            {idx + 1} / {series.n}
           </span>
           {timeLimit > 0 && mode === 'sofort' && !reviewing && <Countdown seconds={timeLimit} running={!res} resetKey={idx} onExpire={() => {
                 // Antwort bereits gegeben (läuft noch in der Bedenkzeit) → sie war rechtzeitig und wird gewertet
                 if (undo.isPending) undo.now();
                 else evaluate(idx, { ...entry, timeout: true, tap: undefined, ms: timeLimit * 1000 });
               }} />}
-          {mode === 'ende' && !series.evaluated && <span className="muted small">Auswertung am Ende · {answered}/{streets.length} beantwortet</span>}
+          {mode === 'ende' && !series.evaluated && <span className="muted small">Auswertung am Ende · {answered}/{series.n} beantwortet</span>}
           <span className="grow" />
-          {!locked && <TipButton ctl={tips} />}
+          {!locked && <TipButton ctl={tips} onLongPress={markUnknown} />}
         </div>
-        <SubtaskNav count={streets.length} current={idx} frontier={series.frontier} status={status} onGo={series.go} label="Aufgabe" />
+        <SubtaskNav count={series.n} current={idx} frontier={series.frontier} status={status} onGo={series.go} label="Aufgabe" />
         <div className="task-q">
           <span className="muted">Wo liegt</span> <strong data-testid="quiz-street">{ds.streetLabel(street)}</strong>?
+          {entry.retry && !res && <span className="pill retry-pill" data-testid="retry-pill">Wiederholung</span>}
         </div>
-        {!locked && !entry.tap && <div className="task-hint">Tippe auf die Karte, wo du die Straße vermutest. Danach kurz Zeit für „Rückgängig“ – oder einfach neu tippen.</div>}
+        {!locked && !entry.tap && <Hint testId="tap-hint">Tippe auf die Karte, wo du die Straße vermutest. Danach kurz Zeit für „Rückgängig“ – oder einfach neu tippen.</Hint>}
         {!locked && entry.tap && mode === 'ende' && <div className="task-hint">Deine Antwort (blau) ist gespeichert. Neu tippen ändert sie – bis zur Auswertung.</div>}
         <TipList ctl={tips} />
       </div>
-      <MapView ds={ds} onReady={setHandle} onClick={onMapTap} allowRotate={orient.allowRotate} className="trainer-map" imagery={settings.imagery} streetLabels={res ? undefined : labels} maxTitle={<>Wo liegt {ds.streetLabel(street)}?</>}>
-        <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable={false} onRotate={orient.rotate} imagery={settings.imagery} onImagery={(v) => update({ imagery: v })} />
+      <MapView ds={ds} onReady={setHandle} onClick={onMapTap} allowRotate={orient.allowRotate} className="trainer-map" imagery={settings.imagery} streetLabels={res ? undefined : labels}>
+        <OrientationBar imagery={settings.imagery} onImagery={(v) => update({ imagery: v })} />
       </MapView>
       {!locked && <UndoBar ctl={undo} />}
       {!res && mode === 'ende' && !series.evaluated && !undo.isPending && (
@@ -237,7 +259,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
           )}
           {series.isLast && (
             <button type="button" className="btn primary grow" onClick={evaluateAll} data-testid="series-evaluate">
-              Serie auswerten ({answered}/{streets.length})
+              Serie auswerten ({answered}/{series.n})
             </button>
           )}
         </div>
@@ -247,6 +269,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
           <div className="sheet-head">
             <strong>{res.gradeLabel}</strong>
             {!res.timeout && <span>{res.dist < 1 ? 'direkt getroffen' : `${formatDistance(res.dist)} entfernt`}</span>}
+            {res.unknown && <span data-testid="marked-unknown">{again ? 'kommt nach einigen Aufgaben noch einmal' : 'markiert'}</span>}
           </div>
           <ul className="feedback-list">
             <li>
@@ -284,9 +307,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
               Zur aktuellen Aufgabe ({series.frontier + 1})
             </button>
           ) : (
-            <button type="button" className="btn primary block" onClick={next} data-testid="quiz-next" autoFocus>
-              {series.isLast ? 'Auswertung' : 'Nächste Straße'}
-            </button>
+            <NextButton key={idx} onNext={next} label={series.isLast ? 'Auswertung' : 'Nächste Straße'} testId="quiz-next" auto={mode === 'sofort'} />
           )}
         </div>
       )}

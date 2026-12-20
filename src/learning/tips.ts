@@ -17,6 +17,7 @@ import type { AreaFilter } from '../data/areas';
 import { bearing, haversine, LocalProjection, pointAlong, type LngLat } from '../geo/geo';
 import { compassName8, relativeSide, scoreCompass } from '../geo/heading';
 import { normalizeName } from './names';
+import { onStreet } from '../data/grammar';
 
 export type TipKind = 'kontext' | 'netz' | 'bereich' | 'name' | 'auswahl';
 export interface Tip {
@@ -260,7 +261,7 @@ export function tipsDistrict(ds: Dataset, point: LngLat, street: Street | null, 
   const tips: Tip[] = [];
   const rel = cityRelation(point);
   if (rel) tips.push({ id: 'kontext-lage', kind: 'kontext', title: 'Lage in der Stadt', text: `Du bist ${rel}.`, cost: 0.15 });
-  if (street) tips.push({ id: 'netz-strasse', kind: 'netz', title: 'Deine Straße', text: `Du bist auf der ${street.name}.`, cost: 0.15 });
+  if (street) tips.push({ id: 'netz-strasse', kind: 'netz', title: 'Deine Straße', text: `Du bist ${onStreet(street.name)}.`, cost: 0.15 });
   const own = ds.districts.find((d) => d.name === truth);
   if (own) {
     const neighbors = ds.districts.filter((d) => d.name !== truth && d.bbox[0] <= own.bbox[2] && d.bbox[2] >= own.bbox[0] && d.bbox[1] <= own.bbox[3] && d.bbox[3] >= own.bbox[1] && touches(d.polys, own.polys));
@@ -283,7 +284,7 @@ export function tipsPosition(ds: Dataset, point: LngLat, key: string, opts: { st
   const tips: Tip[] = [];
   const d = ds.districtOf(point);
   if (d && !opts.districtKnown) tips.push({ id: 'kontext-bezirk', kind: 'kontext', title: 'Stadtbezirk', text: `Du bist im Stadtbezirk ${d}.`, cost: 0.1, district: d });
-  if (opts.street) tips.push({ id: 'netz-strasse', kind: 'netz', title: 'Deine Straße', text: `Du bist auf der ${opts.street.name}.`, cost: 0.15 });
+  if (opts.street) tips.push({ id: 'netz-strasse', kind: 'netz', title: 'Deine Straße', text: `Du bist ${onStreet(opts.street.name)}.`, cost: 0.15 });
   tips.push({ id: 'bereich-weit', kind: 'bereich', title: 'Grobe Eingrenzung', text: 'Du bist im markierten Kreis (Radius 1,5 km).', cost: 0.15, circle: containingCircle(point, 1500, rng) });
   tips.push({ id: 'bereich-eng', kind: 'bereich', title: 'Enge Eingrenzung', text: 'Du bist im kleinen Kreis (Radius 500 m).', cost: 0.2, circle: containingCircle(point, 500, rng) });
   return tips;

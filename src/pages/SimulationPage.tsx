@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useDataset } from '../data/useDataset';
 import { SimulationRunner } from '../modules/SimulationRunner';
@@ -14,11 +14,18 @@ import { AreaSelect, useArea } from '../components/AreaSelect';
 import { StartSelect, useChosenStart } from '../components/StartSelect';
 import { RunFrame, useRun } from '../components/RunHost';
 import { resolveArea, useAreas } from '../data/areas';
+import { NavSimRunner, type NavLevelKey } from '../modules/NavSimRunner';
+import { navTotals, type NavTotals } from '../tasks/navsim';
+import { allAttempts } from '../storage/db';
+import { formatDistance } from '../geo/geo';
+import { logError } from '../storage/errorLog';
 
 type Unit = { stage: number; avg: number; scores: Record<string, number> };
-type SimRun = { stage: number; help: Help; useSV: boolean; withRoute: boolean; areaKey: string; units: Unit[] };
+type SimRun = { stage: number; help: Help; useSV: boolean; withRoute: boolean; areaKey: string; units: Unit[]; navLevel?: NavLevelKey; navNames?: boolean };
+/** Stufe der Navigationssimulation (eigene Karte unter den Stufen 1–7) */
+const NAV_STAGE = 8;
 
-const LABEL: Record<string, string> = { strasse: 'Straße erkannt', naechste: 'Nächste Querstraße', abbiegen: 'Abbiegen', richtung: 'Himmelsrichtung', bezirk: 'Stadtbezirk', hauptstrasse: 'Nächste Hauptstraße', position: 'Position auf der Karte', ziel: 'Ziel auf der Karte gefunden', route: 'Route zum Ziel' };
+const LABEL: Record<string, string> = { strasse: 'Straße erkannt', naechste: 'Nächste Querstraße', abbiegen: 'Abbiegen', richtung: 'Himmelsrichtung', bezirk: 'Stadtbezirk', hauptstrasse: 'Nächste Hauptstraße', position: 'Position auf der Karte', ziel: 'Ziel auf der Karte gefunden', route: 'Route zum Ziel', 'nav-ziel': 'Ziel erreicht', 'nav-entscheidungen': 'Richtige Entscheidungen', 'nav-effizienz': 'Streckeneffizienz' };
 
 export function SimulationPage() {
   const { ds, error } = useDataset();
@@ -35,6 +42,9 @@ export function SimulationPage() {
   /** Einzelaufgaben-Folge (Stufe 1–3): Ergebnisse der bisherigen Aufgaben dieser Runde */
   const [units, setUnits] = useState<Unit[]>([]);
   const [helpSel, setHelpSel] = useState<'auto' | Help>('auto');
+  const [navLevel, setNavLevel] = useState<NavLevelKey>('mittel');
+  const [navNames, setNavNames] = useState(true);
+  const [navStats, setNavStats] = useState<NavTotals | null>(null);
   const { areas } = useAreas();
   // laufende Simulation wird gespeichert und nach Neuladen/Rückkehr fortgesetzt (jede Einzelaufgabe ein Schritt)
   const R = useRun<SimRun>('sim', ds);
@@ -50,6 +60,19 @@ export function SimulationPage() {
     return { trained, simAvg, autoHelp, locked7, recommended: simStageFor(model) };
   }, [model]);
 
+  // Gesamtstatistik der Navigationssimulation (aus den gespeicherten Versuchen)
+  const running = !!R.run;
+  useEffect(() => {
+    if (running) return;
+    let alive = true;
+    allAttempts()
+      .then((a) => alive && setNavStats(navTotals(a)))
+      .catch((e) => logError('Navigationsstatistik laden', e, { silent: true }));
+    return () => {
+      alive = false;
+    };
+  }, [running]);
+
   if (error) return <ErrorBox>{error}</ErrorBox>;
   if (!ds || !info || !R.loaded || !areas) return <Loading />;
   const help = helpSel === 'auto' ? info.autoHelp : helpSel;
@@ -57,7 +80,7 @@ export function SimulationPage() {
     setResult(null);
     setUnits([]);
     setLastStage(stage);
-    R.begin({ stage, help, useSV, withRoute, areaKey, units: [] }, { title: 'Orientierungssimulation', areaKey, areaName: area?.name ?? 'Ganz Bielefeld' });
+    R.begin({ stage, help, useSV, withRoute, areaKey, units: [], navLevel, navNames }, { title: stage === NAV_STAGE ? 'Navigationssimulation' : 'Orientierungssimulation', areaKey, areaName: area?.name ?? 'Ganz Bielefeld' });
   };
   if (R.run) {
     const p = R.run.payload;
@@ -68,10 +91,23 @@ export function SimulationPage() {
       setResult(s ?? {});
       R.end();
     };
-    const single = p.stage >= 1 && p.stage <= 3;
+    const single = (p.stage >= 1 && p.stage <= 3) || p.stage === NAV_STAGE;
+    const nextUnit = (v: number | null, s?: Record<string, number>) => R.nextStep({ ...p, units: v !== null ? [...p.units, { stage: p.stage, avg: v, scores: s ?? {} }] : p.units });
     return (
-      <RunFrame title="Orientierungssimulation" resumed={R.run.resumed} memory={R.memory} onEnd={R.end} progress={single && p.units.length ? `${p.units.length} erledigt` : undefined}>
-        {p.stage === 0 ? (
+      <RunFrame title={p.stage === NAV_STAGE ? 'Navigationssimulation' : 'Orientierungssimulation'} resumed={R.run.resumed} memory={R.memory} onEnd={R.end} progress={single && p.units.length ? `${p.units.length} erledigt` : undefined}>
+        {p.stage === NAV_STAGE ? (
+          <NavSimRunner
+            key={`${R.run.id}:${R.run.step}`}
+            ds={ds}
+            area={runArea}
+            level={p.navLevel ?? 'mittel'}
+            names={p.navNames ?? true}
+            fixedStart={fixedStart}
+            embedded
+            onDone={(v, s) => finish(s, v !== null ? [...p.units, { stage: p.stage, avg: v, scores: s ?? {} }] : p.units)}
+            onNext={nextUnit}
+          />
+        ) : p.stage === 0 ? (
           <SimulationRunner key={`${R.run.id}:${R.run.step}`} ds={ds} area={runArea} withRoute={p.withRoute} useStreetView={p.useSV} embedded onDone={(s) => finish(s, [])} />
         ) : (
           <SimStageRunner
@@ -119,7 +155,7 @@ export function SimulationPage() {
           </table>
           {lastStage !== null && (
             <button type="button" className="btn primary" onClick={() => start(lastStage)} data-testid="sim-again">
-              {lastStage <= 3 && lastStage > 0 ? 'Weitere Aufgaben dieser Stufe' : 'Gleiche Stufe nochmal'}
+              {lastStage === NAV_STAGE ? 'Neues Navigationsziel' : lastStage <= 3 && lastStage > 0 ? 'Weitere Aufgaben dieser Stufe' : 'Gleiche Stufe nochmal'}
             </button>
           )}
         </div>
@@ -174,6 +210,39 @@ export function SimulationPage() {
             </label>
           </span>
         </button>
+        <div className="stage-card nav-card" data-testid="nav-card">
+          <span className="stage-num" aria-hidden="true">
+            ➤
+          </span>
+          <span>
+            <strong>Navigationssimulation</strong>
+            <br />
+            <span className="muted small">Ein Ziel wird genannt – du fährst als Pfeil durchs echte Straßennetz und entscheidest an jeder Kreuzung: links, rechts, geradeaus. Unter „Sonstiges“: geradeaus bis Straße X, über mehrere Kreuzungen, Wenden, Rückgängig, Tipps.</span>
+            <span className="nav-card-opts">
+              <Segmented<NavLevelKey>
+                ariaLabel="Entfernung zum Ziel"
+                value={navLevel}
+                onChange={setNavLevel}
+                options={[
+                  { value: 'nah', label: 'Nah (≈1 km)' },
+                  { value: 'mittel', label: 'Mittel (≈2 km)' },
+                  { value: 'weit', label: 'Weit (≈4 km)' },
+                ]}
+              />
+              <label className="check small">
+                <input type="checkbox" checked={navNames} onChange={(e) => setNavNames(e.target.checked)} data-testid="nav-names" /> Straßennamen an Abzweigen zeigen
+              </label>
+            </span>
+            {navStats && navStats.runs > 0 && (
+              <span className="muted small nav-totals" data-testid="nav-totals">
+                Bisher: {navStats.reached} von {navStats.runs} Zielen erreicht · {navStats.decisions} Entscheidungen ({navStats.decisions ? pct(navStats.correct / navStats.decisions) : '–'} richtig, {navStats.wrong} falsch) · {navStats.helps} Hilfen · {navStats.undos}× rückgängig · {formatDistance(navStats.len)} gefahren
+              </span>
+            )}
+            <button type="button" className="btn primary" onClick={() => start(NAV_STAGE)} data-testid="nav-start">
+              Navigation starten
+            </button>
+          </span>
+        </div>
       </div>
       <p className="muted small">
         Deine Grundlage: {info.trained} trainierte Straßen · Simulation Ø {Number.isFinite(info.simAvg) ? pct(info.simAvg) : 'noch keine Daten'}. Empfohlene Stufe: {info.recommended}.

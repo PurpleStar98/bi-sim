@@ -14,6 +14,7 @@ import { useAnswerKey, useStepState } from '../components/StepMemory';
 import { routeFromSequence, type SequenceResult } from '../routing/sequence';
 import type { RouteTask } from '../tasks/routeTasks';
 import { NameInput } from '../components/NameInput';
+import { Hint } from '../components/ui';
 
 const REF_COLORS = ['#1c7ed6', '#7048e8', '#0ca678'];
 
@@ -126,7 +127,7 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
               <span className="dot" style={{ background: '#e03131' }} /> <strong>{task.target.label}</strong>
             </div>
           </div>
-          <div className="task-hint">Keine Karte: Über welche Straßen fährst du? Gib sie in Fahrreihenfolge ein (erste Straße = die, auf der du losfährst).</div>
+          <Hint>Keine Karte: Über welche Straßen fährst du? Gib sie in Fahrreihenfolge ein (erste Straße = die, auf der du losfährst).</Hint>
           {prefilled && (
             <div className="task-hint" data-testid="start-street-hint">
               Startstraße „{startStreet}“ vom Startpunkt vorausgefüllt – mit ✕ entfernen, falls du anders losfährst.

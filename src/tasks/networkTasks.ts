@@ -8,6 +8,7 @@ import type { AreaFilter } from '../data/areas';
 import { haversine, sliceLine, type LngLat } from '../geo/geo';
 import { shuffle } from '../learning/quiz';
 import { CLOSENESS, confusableNeighbors, relationText, type Neighbor } from './neighborhood';
+import { fromStreet, onStreet, toStreet } from '../data/grammar';
 
 export type TaskType = 'kreuzung-benennen' | 'kreuzung-namen' | 'kreuzung-finden' | 'kreuzt' | 'richtung' | 'lage' | 'parallel' | 'verbindet' | 'nahe' | 'zwischen' | 'verbindung' | 'hinaus' | 'umfeld' | 'bereich' | 'achse' | 'nachbar';
 
@@ -468,7 +469,7 @@ export class TaskFactory {
       if (!options) continue;
       return {
         mode: 'choice', key: `relation:zwischen:${x.id}`, kind: 'relation', type: 'zwischen',
-        question: `Du fährst auf der ${ds.streetLabel(x)} von der ${nameA} zur ${nameB}. Welche Straße kreuzt du dazwischen?`,
+        question: `Du fährst ${onStreet(ds.streetLabel(x))} ${fromStreet(nameA)} ${toStreet(nameB)}. Welche Straße kreuzt du dazwischen?`,
         focusStreets: [], revealStreets: [x.idx, ...a.s, ...b.s, ...options.flatMap((o) => o.streets ?? [])], options,
         explain: `Zwischen ${nameA} und ${nameB} kreuzt die ${x.name}: ${[...between].join(', ')}. Die anderen Straßen treffen woanders auf die ${x.name}.`,
         label: `Abfolge ${x.name}`, district: x.d[0]?.n, subject: [x.idx, c.idx],

@@ -12,7 +12,8 @@ import { drawNameComparison, drawTips } from '../map/overlays';
 import { useOrientation } from '../map/useOrientation';
 import { errorTypeFor, scoreMulti, TASK_LABEL, type NetworkTask } from '../tasks/networkTasks';
 import { useSettings } from '../settings/settings';
-import { OrientationBar } from '../components/ui';
+import { Hint, OrientationBar } from '../components/ui';
+import { NextButton } from '../components/NextButton';
 import { NameInput } from '../components/NameInput';
 import { choiceLenClass, UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
@@ -50,6 +51,10 @@ interface Entry extends SaveFields {
   mpp?: number;
   ms?: number;
   tipsN?: number;
+  /** Wiederholung einer als unbekannt markierten Aufgabe */
+  retry?: boolean;
+  /** per langem Druck auf „Tipp“ als unbekannt markiert */
+  marked?: boolean;
   res?: Result;
 }
 
@@ -75,7 +80,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
   const [pendingChoice, setPendingChoice] = useState<number | null>(null);
   const pendingCtl = useDelayedCommit();
   const saveAnswer = useAnswerSaver(series);
-  const task = tasks[idx];
+  const task = tasks[series.baseOf(idx)];
   const entry = entries[idx] ?? {};
   const res = entry.res;
   const locked = !!res || series.evaluated;
@@ -237,7 +242,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
    * Antwortschlüssel) – die Aufgabe kann nicht mehr „hängen bleiben“, wenn das Speichern stockt.
    */
   const evaluate = (i: number, e: Entry, giveUp?: GiveUp) => {
-    const t = tasks[i];
+    const t = tasks[series.baseOf(i)];
     if (!t || entries[i]?.res || evaluating.current.has(i)) return;
     evaluating.current.add(i);
     try {
@@ -250,7 +255,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
     saveAnswer(i, {
       id: t.key, kind: t.kind, ref: t.key, label: t.label, district: t.district, module: 'kreuzung', score: final, dedupeKey: answerKey(`q${i}`), ms, slowMs: t.mode === 'name' ? 40000 : 20000,
       errorType: final < 0.5 ? (giveUp ?? errorTypeFor(t.type)) : undefined,
-      detail: { type: t.type, ...tc.detail(base.score), ...(giveUp ? { giveUp } : {}) },
+      detail: { type: t.type, ...tc.detail(base.score), ...(giveUp ? { giveUp } : {}), ...(e.marked ? { marked: 'lang' } : {}), ...(entries[i]?.retry ? { retry: true } : {}) },
       streets: (t.subject ?? (t.mode === 'choice' ? [t.revealStreets[0], ...t.options.filter((o) => o.correct).flatMap((o) => o.streets ?? [])] : t.revealStreets)).map((k) => ds.streets[k].id),
     });
     } catch (err) {
@@ -302,11 +307,21 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
     }, () => setPendingChoice(null));
   };
 
+  /** Tipp lange gedrückt: Aufgabe als unbekannt markieren, Lösung zeigen, nach einigen Aufgaben erneut stellen */
+  const markUnknown = () => {
+    if (!task || locked) return;
+    if (pendingCtl.isPending) pendingCtl.cancel();
+    const i = idx;
+    evaluate(i, { ...entry, marked: true }, 'unbekannt');
+    const p = series.requeue(i);
+    if (p !== null) series.patch(p, { retry: true });
+  };
+
   const finish = async () => {
     if (done.current) return;
     done.current = true;
     await session.finish();
-    const r = tasks.map((t, i) => ({ t, r: entries[i]?.res })).filter((x) => x.r);
+    const r = Array.from({ length: series.n }, (_, i) => ({ t: tasks[series.baseOf(i)], r: entries[i]?.res })).filter((x) => x.t && x.r);
     const results = r.map(({ t, r: rr }) => ({ label: t.label, score: rr!.score, detail: TASK_LABEL[t.type] }));
     onDone({ count: results.length, avgScore: results.reduce((a, b) => a + b.score, 0) / Math.max(1, results.length), results });
   };
@@ -324,7 +339,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
   };
 
   if (!task) return <p className="muted">Für diese Auswahl konnten keine eindeutigen Aufgaben erzeugt werden.</p>;
-  const status: SubStatus[] = tasks.map((_t, i) => {
+  const status: SubStatus[] = Array.from({ length: series.n }, (_t, i) => {
     const e = entries[i];
     if (e?.res) return toneOfScore(e.res.score);
     const has = e && (e.chosen !== undefined || e.tap || (e.multi && e.multi.length) || (e.inputs && e.inputs.some((x) => x.trim())));
@@ -339,22 +354,23 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
       <div className="task-bar">
         <div className="task-meta">
           <span className="pill">
-            {idx + 1} / {tasks.length}
+            {idx + 1} / {series.n}
           </span>
           <span className="muted small">{TASK_LABEL[task.type]}</span>
           <span className="grow" />
-          {!locked && <TipButton ctl={tips} />}
+          {!locked && <TipButton ctl={tips} onLongPress={markUnknown} />}
         </div>
-        <SubtaskNav count={tasks.length} current={idx} frontier={series.frontier} status={status} onGo={series.go} />
+        <SubtaskNav count={series.n} current={idx} frontier={series.frontier} status={status} onGo={series.go} />
         <div className="task-q" data-testid="net-question">
           {task.question}
+          {entry.retry && !res && <span className="pill retry-pill" data-testid="retry-pill">Wiederholung</span>}
         </div>
-        {task.hint && !res && <div className="task-hint">{task.hint}</div>}
-        {mode === 'ende' && !series.evaluated && <div className="task-hint">Auswertung am Ende · {answeredCount}/{tasks.length} beantwortet – Antworten bis dahin änderbar.</div>}
+        {task.hint && !res && <Hint>{task.hint}</Hint>}
+        {mode === 'ende' && !series.evaluated && <div className="task-hint">Auswertung am Ende · {answeredCount}/{series.n} beantwortet – Antworten bis dahin änderbar.</div>}
         <TipList ctl={tips} />
       </div>
-      <MapView ds={ds} onReady={setHandle} onClick={onTap} allowRotate={orient.allowRotate} className="trainer-map" imagery={imagery} showDistricts={!imagery} streetLabels={res ? undefined : labels} maxTitle={task.question}>
-        <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable={false} onRotate={orient.rotate} imagery={imagery} onImagery={(v) => { setImagery(v); update({ imagery: v }); }} />
+      <MapView ds={ds} onReady={setHandle} onClick={onTap} allowRotate={orient.allowRotate} className="trainer-map" imagery={imagery} showDistricts={!imagery} streetLabels={res ? undefined : labels}>
+        <OrientationBar imagery={imagery} onImagery={(v) => { setImagery(v); update({ imagery: v }); }} />
       </MapView>
       {!locked && task.mode === 'tap' && <UndoBar ctl={pendingCtl} />}
       {task.mode === 'choice' && !locked && (
@@ -365,7 +381,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
               {o.label}
             </button>
           ))}
-          {mode === 'ende' && !series.evaluated && <SeriesButtons isLast={series.isLast} answered={status[idx] === 'answered'} count={answeredCount} total={tasks.length} onNext={series.advance} onEvaluate={evaluateAll} />}
+          {mode === 'ende' && !series.evaluated && <SeriesButtons isLast={series.isLast} answered={status[idx] === 'answered'} count={answeredCount} total={series.n} onNext={series.advance} onEvaluate={evaluateAll} />}
         </div>
       )}
       {task.mode === 'multi' && !locked && (
@@ -393,7 +409,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
               Prüfen
             </button>
           ) : (
-            !series.evaluated && <SeriesButtons isLast={series.isLast} answered={multi.size > 0} count={answeredCount} total={tasks.length} onNext={series.advance} onEvaluate={evaluateAll} />
+            !series.evaluated && <SeriesButtons isLast={series.isLast} answered={multi.size > 0} count={answeredCount} total={series.n} onNext={series.advance} onEvaluate={evaluateAll} />
           )}
         </div>
       )}
@@ -417,19 +433,19 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
               <DontKnow onGiveUp={(g) => evaluate(idx, { ...entry, inputs }, g)} />
             </div>
           ) : (
-            !series.evaluated && <SeriesButtons isLast={series.isLast} answered={inputs.some((x) => x.trim())} count={answeredCount} total={tasks.length} onNext={series.advance} onEvaluate={evaluateAll} />
+            !series.evaluated && <SeriesButtons isLast={series.isLast} answered={inputs.some((x) => x.trim())} count={answeredCount} total={series.n} onNext={series.advance} onEvaluate={evaluateAll} />
           )}
         </form>
       )}
       {task.mode === 'tap' && !res && mode === 'ende' && !series.evaluated && !pendingCtl.isPending && (
         <div className="action-bar" data-testid="series-bar">
-          <SeriesButtons isLast={series.isLast} answered={!!entry.tap} count={answeredCount} total={tasks.length} onNext={series.advance} onEvaluate={evaluateAll} />
+          <SeriesButtons isLast={series.isLast} answered={!!entry.tap} count={answeredCount} total={series.n} onNext={series.advance} onEvaluate={evaluateAll} />
         </div>
       )}
       {res && (
         <div className={`sheet tone-${res.score >= 0.75 ? 'ok' : res.score >= 0.4 ? 'warn' : 'bad'}`} data-testid="net-feedback">
           <div className="sheet-head">
-            <strong>{res.giveUp ? (res.giveUp === 'unbekannt' ? 'Unbekannt – das ist die Lösung' : 'Nicht abrufbar – das ist die Lösung') : res.score >= 0.99 ? 'Richtig' : res.score >= 0.4 ? 'Teilweise richtig' : 'Leider falsch'}</strong>
+            <strong>{res.giveUp ? (res.giveUp === 'unbekannt' ? (entry.marked ? 'Als unbekannt markiert – das ist die Lösung' : 'Unbekannt – das ist die Lösung') : 'Nicht abrufbar – das ist die Lösung') : res.score >= 0.99 ? 'Richtig' : res.score >= 0.4 ? 'Teilweise richtig' : 'Leider falsch'}</strong>
             {res.dist !== undefined && <span>{formatDistance(res.dist)} entfernt</span>}
             {res.nameResults && (
               <span>
@@ -478,9 +494,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
               Zur aktuellen Aufgabe ({series.frontier + 1})
             </button>
           ) : (
-            <button type="button" className="btn primary block" onClick={next} autoFocus data-testid="net-next">
-              {series.isLast ? 'Auswertung' : 'Nächste Aufgabe'}
-            </button>
+            <NextButton key={idx} onNext={next} label={series.isLast ? 'Auswertung' : 'Nächste Aufgabe'} testId="net-next" auto={mode === 'sofort'} />
           )}
         </div>
       )}

@@ -62,11 +62,32 @@ export function withKey(args: AnswerArgs): AnswerArgs & { ts: number; dedupeKey:
   return { ...args, ts, dedupeKey: args.dedupeKey ?? `a:${ts.toString(36)}:${Math.random().toString(36).slice(2, 8)}` };
 }
 
+/** Antworten, deren Speichern gerade läuft (stehen schon im Ausgangskorb) */
+const inFlight = new Set<string>();
+function outboxAdd(a: AnswerArgs & { dedupeKey: string }) {
+  const list = readOutbox();
+  if (!list.some((x) => x.dedupeKey === a.dedupeKey)) writeOutbox([...list, a]);
+}
+function outboxRemove(key: string) {
+  const list = readOutbox();
+  const rest = list.filter((x) => x.dedupeKey !== key);
+  if (rest.length !== list.length) writeOutbox(rest);
+}
+/** Antworten im Ausgangskorb, die nicht gerade gespeichert werden (= warten auf Nachtrag) */
+function waiting() {
+  return readOutbox().filter((x) => !x.dedupeKey || !inFlight.has(x.dedupeKey)).length;
+}
+
 /**
  * Antwort im Hintergrund verbuchen. Die Rückgabe dient nur der Statusanzeige – die Oberfläche wartet nicht darauf.
+ * Vorab wird die Antwort synchron im Ausgangskorb vorgemerkt („write-ahead“): Wird die Seite verlassen oder
+ * geschlossen, während das Speichern noch läuft, wird sie beim nächsten Start nachgetragen. Der eindeutige
+ * Antwortschlüssel verhindert eine doppelte Wertung.
  */
 export function persistAnswer(input: AnswerArgs, cb: { onSaved?: (item: LearnItem) => void; onFailed?: (e: unknown) => void } = {}): Promise<LearnItem | null> {
   const args = withKey(input);
+  outboxAdd(args);
+  inFlight.add(args.dedupeKey);
   pending++;
   emit();
   return (async () => {
@@ -74,6 +95,8 @@ export function persistAnswer(input: AnswerArgs, cb: { onSaved?: (item: LearnIte
     for (let k = 0; k < 4; k++) {
       try {
         const item = await withTimeout(recordAnswer(args), 10000);
+        inFlight.delete(args.dedupeKey);
+        outboxRemove(args.dedupeKey);
         pending--;
         emit();
         try {
@@ -87,9 +110,9 @@ export function persistAnswer(input: AnswerArgs, cb: { onSaved?: (item: LearnIte
         await sleep(400 * (k + 1));
       }
     }
+    inFlight.delete(args.dedupeKey);
     pending--;
-    failed++;
-    writeOutbox([...readOutbox(), args]);
+    failed = waiting();
     emit();
     logError('Antwort konnte nicht gespeichert werden – sie wird beim nächsten Start nachgetragen', last);
     cb.onFailed?.(last);
@@ -97,27 +120,28 @@ export function persistAnswer(input: AnswerArgs, cb: { onSaved?: (item: LearnIte
   })();
 }
 
-/** Ausgangskorb nachtragen (beim Start und auf Wunsch) */
+/** Ausgangskorb nachtragen (beim Start und auf Wunsch) – gleichzeitig neu hinzukommende Antworten bleiben erhalten */
 export async function flushOutbox(): Promise<{ saved: number; left: number }> {
-  const list = readOutbox();
+  const list = readOutbox().filter((x) => !x.dedupeKey || !inFlight.has(x.dedupeKey));
   if (!list.length) return { saved: 0, left: 0 };
-  const rest: AnswerArgs[] = [];
   let saved = 0;
   for (const a of list) {
+    const args = withKey(a);
     try {
-      await withTimeout(recordAnswer(a), 10000);
+      await withTimeout(recordAnswer(args), 10000);
       saved++;
+      if (a.dedupeKey) outboxRemove(a.dedupeKey);
+      else writeOutbox(readOutbox().filter((x) => JSON.stringify(x) !== JSON.stringify(a)));
     } catch {
-      rest.push(a);
+      /* bleibt im Ausgangskorb */
     }
   }
-  writeOutbox(rest);
-  failed = rest.length;
+  failed = waiting();
   emit();
-  return { saved, left: rest.length };
+  return { saved, left: failed };
 }
 
-export const outboxCount = () => readOutbox().length;
+export const outboxCount = () => waiting();
 
 /** Status für die Anzeige: Antworten, die gerade gespeichert werden bzw. auf Nachtrag warten */
 export function useSaveStatus(): { pending: number; failed: number } {

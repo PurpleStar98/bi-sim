@@ -8,6 +8,10 @@ import type { AreaFilter } from '../data/areas';
 import { bearing, compassName, pointAlong, type LngLat } from '../geo/geo';
 import { canTraverse, turnAngle, type Step } from '../routing/graph';
 import { pickSimStart, type SimStart } from './routeTasks';
+import { inStreet, onStreet } from '../data/grammar';
+import { analyseManeuvers, describeJunctions, fmtDist, junctionInstruction, type ManeuverJunctions, type TrackJunctions } from './junctions';
+
+export { fmtDist };
 
 export type Turn = 'geradeaus' | 'halb rechts' | 'rechts' | 'halb links' | 'links';
 export interface Maneuver {
@@ -17,6 +21,8 @@ export interface Maneuver {
   fromStreet: string;
   toStreet: string;
   headingAfter: number;
+  /** Index des Schritts nach dem Manöver (ältere gespeicherte Strecken: fehlt) */
+  step?: number;
 }
 export interface Track {
   start: SimStart;
@@ -104,7 +110,7 @@ export function generateTrack(ds: Dataset, opts: { area?: AreaFilter | null; man
         next = straight && (rng() < 0.4 || !turns.length) ? straight : turns.length ? turns[Math.floor(rng() * turns.length)] : withAngle[Math.floor(rng() * withAngle.length)];
         if (!next.same || Math.abs(next.ang) >= 25) {
           // Himmelsrichtung direkt nach dem Abbiegen (dort wird danach gefragt)
-          maneuvers.push({ node: v, turn: turnOf(next.ang), distBefore: dist, fromStreet: name(cur), toStreet: name(next.o), headingAfter: headingAtStart(ds, next.o) });
+          maneuvers.push({ node: v, turn: turnOf(next.ang), distBefore: dist, fromStreet: name(cur), toStreet: name(next.o), headingAfter: headingAtStart(ds, next.o), step: steps.length });
           dist = 0;
         }
       }
@@ -126,7 +132,7 @@ export function generateTrack(ds: Dataset, opts: { area?: AreaFilter | null; man
     const streetsVisited = [...new Set([start.edge.street, ...steps.map((s) => ds.edges[s.edge].street)].filter((x) => x >= 0))];
     return {
       start,
-      startLabel: startIt ? `Kreuzung ${ds.intersectionLabel(startIt)}` : `auf der ${start.street.name}`,
+      startLabel: startIt ? `Kreuzung ${ds.intersectionLabel(startIt)}` : onStreet(start.street.name),
       steps,
       maneuvers,
       endPoint,
@@ -139,20 +145,35 @@ export function generateTrack(ds: Dataset, opts: { area?: AreaFilter | null; man
   return null;
 }
 
-export function fmtDist(m: number) {
-  if (m < 100) return `${Math.round(m / 10) * 10} m`;
-  if (m < 1000) return `${Math.round(m / 50) * 50} m`;
-  return `${(Math.round(m / 100) / 10).toString().replace('.', ',')} km`;
+/** Kreuzungen/Einmündungen je Manöver (für Anweisungen ohne Meterangaben) */
+export function trackJunctions(ds: Dataset, t: Track): TrackJunctions | null {
+  try {
+    return analyseManeuvers(ds, { edge: t.start.edge.id, forward: t.start.forward }, t.steps, t.maneuvers.map((m) => m.node), t.maneuvers.map((m) => m.step));
+  } catch {
+    return null; // Anweisung fällt dann auf Meterangaben zurück
+  }
 }
 
-/** Fahranweisung für ein Manöver, wahlweise mit oder ohne Straßennamen */
-export function maneuverText(m: Maneuver, withNames: boolean): string {
+/**
+ * Fahranweisung für ein Manöver, wahlweise mit oder ohne Straßennamen. Mit Kreuzungsanalyse:
+ * „Nimm die zweite Straße rechts“, ohne: „Nach ca. 300 m biegst du rechts ab“.
+ */
+export function maneuverText(m: Maneuver, withNames: boolean, j?: ManeuverJunctions | null): string {
+  if (j) return junctionInstruction(m.turn, j, withNames ? m.toStreet : undefined);
   const how = m.turn === 'geradeaus' ? 'fährst du geradeaus weiter' : `biegst du ${m.turn} ab`;
-  const into = withNames ? (m.turn === 'geradeaus' ? ` (die Straße heißt jetzt ${m.toStreet})` : ` in die ${m.toStreet}`) : '';
+  const into = withNames ? (m.turn === 'geradeaus' ? ` (die Straße heißt jetzt ${m.toStreet})` : ` ${inStreet(m.toStreet)}`) : '';
   return `Nach ca. ${fmtDist(m.distBefore)} ${how}${into}.`;
+}
+
+/** Letzter Abschnitt bis zum Halt */
+export function endText(t: Track, j?: TrackJunctions | null): string {
+  const d = fmtDist(Math.max(60, t.finalDist));
+  if (j?.tail.length) return `Du passierst noch ${describeJunctions(j.tail)} und hältst nach ca. ${d} an.`;
+  if (j) return `Ohne eine weitere Kreuzung zu passieren, hältst du nach ca. ${d} an.`;
+  return `Nach ca. ${d} hältst du an.`;
 }
 
 export function startText(t: Track, withNames: boolean): string {
   const dir = compassName(t.start.heading);
-  return withNames ? `Start: ${t.startLabel}. Du fährst auf der ${t.start.street.name} Richtung ${dir}.` : `Start: ${t.startLabel}. Du fährst Richtung ${dir}.`;
+  return withNames ? `Start: ${t.startLabel}. Du fährst ${onStreet(t.start.street.name)} Richtung ${dir}.` : `Start: ${t.startLabel}. Du fährst Richtung ${dir}.`;
 }

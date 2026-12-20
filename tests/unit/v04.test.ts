@@ -193,7 +193,7 @@ describe('Straße des Tages', () => {
     const s = pool[10];
     const withInfo: StreetInfoFile = { ...info, streets: { [s.id]: { q: 'Q1' } } };
     const f = streetFacts(ds, s, withInfo);
-    expect(f.namedAfter).toEqual({ label: 'Max Mustermann', desc: 'Testperson', years: '1900–1980' });
+    expect(f.namedAfter).toMatchObject({ label: 'Max Mustermann', desc: 'Testperson', years: '1900–1980', certain: true, person: true });
     const g = streetFacts(ds, pool[11], withInfo);
     expect(g.namedAfter).toBeNull();
     expect(g.etymologyText).toBeNull();

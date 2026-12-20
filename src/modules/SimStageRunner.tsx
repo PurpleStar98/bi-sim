@@ -25,9 +25,10 @@ import type { StreetImage } from '../streetview/provider';
 import { generateRouteTask, type RouteTask, type SimStart } from '../tasks/routeTasks';
 import { crossingInArea, mainRoadQuestion, nearbyNames } from '../tasks/simQuestions';
 import { inArea } from '../data/scope';
-import { generateTrack, maneuverText, startText, fmtDist, type Track } from '../tasks/track';
+import { generateTrack, maneuverText, startText, endText, trackJunctions, fmtDist, type Track } from '../tasks/track';
 import { NameInput } from '../components/NameInput';
 import { OrientationBar } from '../components/ui';
+import { onStreet } from '../data/grammar';
 import { choiceLenClass, DelayedChoices, UndoBar, useDelayedCommit } from '../components/UndoBar';
 import { makeTipsCtl, TipButton, TipList, useTips } from '../components/Tips';
 import { SubtaskNav, toneOfScore, useSeries, type SubStatus } from '../components/SubtaskNav';
@@ -515,14 +516,14 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
         allowRotate={orient.allowRotate}
         className="trainer-map"
         showDistricts={q.kind === 'tap' && !peeking}
-        maxTitle={q.text}
+       
         onClick={(pt) => {
           if (q.kind !== 'tap' || locked || peeking) return;
           handle?.setPoints('tap', [{ p: pt, color: '#fd7e14', radius: 9 }]);
           tapCtl.schedule('Position markiert', () => answer(pt), () => handle?.clear('tap'));
         }}
       >
-        {(q.kind !== 'tap' || peeking) && stage !== 2 && <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable headingLabel="Fahrtrichtung" onRotate={orient.rotate} imagery={imagery} onImagery={setImagery} />}
+        {(q.kind !== 'tap' || peeking) && stage !== 2 && <OrientationBar headingLabel="Fahrtrichtung" onHeading={orient.alignHeading} imagery={imagery} onImagery={setImagery} />}
         {(q.kind !== 'tap' || peeking) && stage === 2 && (
           <div className="orient-bar">
             <button type="button" className={`icon-btn imagery-btn ${imagery ? 'on' : ''}`} onClick={() => setImagery(!imagery)}>
@@ -690,17 +691,18 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
   const events: Event[] = useMemo(() => {
     if (!track) return [];
     const ev: Event[] = [{ type: 'drive', text: startText(track, withNames || variant === 'follow') }];
+    const jn = trackJunctions(ds, track);
     const checkpoints = variant === 'described' ? [] : variant === 'follow' ? [1, 3] : [1, 3, 5, 7];
     const dirAt = variant === 'described' ? -1 : variant === 'follow' ? 3 : 5;
     track.maneuvers.forEach((m, i) => {
-      ev.push({ type: 'drive', text: maneuverText(m, withNames), m: i });
+      ev.push({ type: 'drive', text: maneuverText(m, withNames, jn?.maneuvers[i]), m: i });
       if (checkpoints.includes(i)) ev.push({ type: 'ask-street', correct: m.toStreet, at: i });
       if (i === dirAt) ev.push({ type: 'ask-dir', deg: m.headingAfter, at: i });
     });
-    ev.push({ type: 'drive', text: `Nach ca. ${fmtDist(Math.max(60, track.finalDist))} hältst du an.` });
+    ev.push({ type: 'drive', text: endText(track, jn) });
     ev.push({ type: 'locate' });
     return ev;
-  }, [track, withNames, variant]);
+  }, [track, withNames, variant, ds]);
 
   const ev = events[ei];
   const log = events.slice(0, ei).filter((e): e is Extract<Event, { type: 'drive' }> => e.type === 'drive').map((e) => e.text);
@@ -765,7 +767,7 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
     if (ev?.type !== 'ask-street') return;
     const ok = !giveUp && namesMatch(given, ev.correct);
     if (!ok && given.trim() && evStreet) setWrong((w) => [...w, { given, street: evStreet }]);
-    answer(`strasse${ev.at}`, ok ? 1 : 0, ok ? `Richtig, du bist auf der ${ev.correct}.` : `${giveUp ? (giveUp === 'unbekannt' ? 'Unbekannt. ' : 'Nicht abrufbar. ') : given ? `„${given}“ stimmt nicht. ` : ''}Du bist auf der ${ev.correct}.`, 'zusammenhang', giveUp);
+    answer(`strasse${ev.at}`, ok ? 1 : 0, ok ? `Richtig, du bist ${onStreet(ev.correct)}.` : `${giveUp ? (giveUp === 'unbekannt' ? 'Unbekannt. ' : 'Nicht abrufbar. ') : given ? `„${given}“ stimmt nicht. ` : ''}Du bist ${onStreet(ev.correct)}.`, 'zusammenhang', giveUp);
   };
   const cmps = wrong.map((w) => compareNames(ds, w.given, w.street));
 
@@ -836,7 +838,6 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
             onReady={setHandle}
             className="trainer-map"
             showDistricts
-            maxTitle="Wo bist du jetzt?"
             onClick={(pt) => {
               if (revealed) return;
               handle?.setPoints('end', [{ p: pt, color: '#fd7e14', radius: 9 }]);

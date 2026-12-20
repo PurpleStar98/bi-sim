@@ -2,16 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { exportAll, kvSet } from '../storage/db';
 import { backupManager, externalOpenSupported, externalSupported, previewRestore, BACKUP_FILE, type RestorePreview } from '../storage/backup';
 import { answers, backupHealth, relTime, useBackupState } from '../storage/useBackup';
+import { useBackupLink } from './BackupLink';
 import { loadDataset } from '../data/dataset';
 import { reapplyAllCorrections } from '../learning/corrections';
 
 /** Datensicherung in den Einstellungen: Status, externe Datei, manuelle Sicherung, Wiederherstellung */
 export function BackupPanel() {
   const s = useBackupState();
-  const [msg, setMsg] = useState<string | null>(null);
+  const { busy, msg, setMsg, linkExisting, choose } = useBackupLink();
   const [restoring, setRestoring] = useState(false);
   const [persisted, setPersisted] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
   useEffect(() => {
     navigator.storage?.persisted?.().then(setPersisted).catch(() => {});
   }, []);
@@ -43,40 +43,6 @@ export function BackupPanel() {
       /* abgebrochen */
     }
   };
-  /** Vorhandene (z. B. früher manuell gespeicherte) Sicherungsdatei übernehmen und ab jetzt automatisch aktualisieren */
-  const linkExisting = async () => {
-    try {
-      setBusy(true);
-      const r = await backupManager.linkExistingExternal();
-      if (!r) return;
-      setMsg(
-        `„${r.name}“ ist verknüpft und wird ab jetzt nach jeder Änderung automatisch aktualisiert.${r.merged ? ` ${r.merged === 1 ? '1 Antwort' : `${r.merged} Antworten`} aus der Datei wurden übernommen.` : ''} Eine Kopie des bisherigen Datei-Inhalts liegt auf dem Gerät (Wiederherstellen …).`,
-      );
-      if (r.merged) {
-        try {
-          await reapplyAllCorrections(await loadDataset());
-        } catch {
-          /* Korrekturen werden bei Bedarf erneut angewendet */
-        }
-      }
-    } catch (e) {
-      if ((e as Error).name !== 'AbortError') setMsg(`Die Datei konnte nicht verknüpft werden: ${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const choose = async () => {
-    try {
-      setBusy(true);
-      const r = await backupManager.chooseExternal();
-      if (r === 'linked') setMsg('Sicherungsdatei verknüpft – sie wird ab jetzt nach jeder Änderung automatisch überschrieben.');
-    } catch (e) {
-      if ((e as Error).name !== 'AbortError') setMsg(`Datei konnte nicht gewählt werden: ${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <div className="backup-panel" data-testid="backup-panel">
       <div className={`backup-status bs-${health}`} role="status">
@@ -131,19 +97,19 @@ export function BackupPanel() {
           {!externalSupported()
             ? 'In diesem Browser kann die App keine Datei selbstständig überschreiben (z. B. Chrome auf Android). Nutze „Sichern & teilen“.'
             : s.external.name
-              ? `${s.external.name} · ${s.external.hold ? 'nicht überschrieben (enthält fehlende Antworten)' : s.external.permission !== 'granted' ? 'wartet auf Freigabe' : s.external.error ? `Fehler: ${s.external.error}` : s.external.at ? `gesichert ${relTime(s.external.at)}` : 'noch nicht geschrieben'}`
+              ? `${s.external.name} · ${s.external.problem === 'missing' ? 'nicht mehr vorhanden/lesbar – neu verknüpfen' : s.external.problem === 'invalid' ? 'keine gültige Sicherung – wird nicht überschrieben' : s.external.hold ? 'nicht überschrieben (enthält fehlende Antworten)' : s.external.permission !== 'granted' ? 'wartet auf Freigabe' : s.external.error ? `Fehler: ${s.external.error}` : s.external.at ? `gesichert ${relTime(s.external.at)}` : 'noch nicht geschrieben'}`
               : 'noch keine Datei gewählt'}
         </dd>
         <dt>Manuell</dt>
         <dd>{s.manualAt ? `zuletzt ${relTime(s.manualAt)}` : 'noch nie'}</dd>
       </dl>
       <div className="row wrap">
-        {externalOpenSupported() && !s.external.name && (
+        {externalOpenSupported() && (!s.external.name || s.external.problem) && (
           <button type="button" className="btn primary" onClick={linkExisting} disabled={busy} data-testid="backup-link-existing">
             Vorhandene Sicherungsdatei verknüpfen
           </button>
         )}
-        {externalSupported() && !s.external.name && (
+        {externalSupported() && (!s.external.name || s.external.problem) && (
           <button type="button" className="btn" onClick={choose} disabled={busy} data-testid="backup-choose">
             Neue Sicherungsdatei anlegen
           </button>

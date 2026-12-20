@@ -1,5 +1,16 @@
 import fs from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test as base, type Page } from '@playwright/test';
+
+/** Standard für die Tests: kein automatisches Weiter nach der Rückmeldung (eigener Test prüft es gezielt) */
+const test = base.extend<{ autoNext: number }>({
+  autoNext: [0, { option: true }],
+  page: async ({ page, autoNext }, provide) => {
+    await page.addInitScript((n) => {
+      (window as unknown as { __BISIM_TEST_DEFAULTS__: unknown }).__BISIM_TEST_DEFAULTS__ = { autoNext: n };
+    }, autoNext);
+    await provide(page);
+  },
+});
 
 async function mapBox(page: Page) {
   const box = await page.locator('[data-testid=map]').first().boundingBox();
@@ -38,6 +49,28 @@ async function restoreFile(page: Page, file: string) {
 async function waitMap(page: Page) {
   await expect(page.locator('.maplibregl-canvas').first()).toBeVisible();
   await page.waitForTimeout(800);
+}
+type CamMap = { getZoom(): number; getBearing(): number; getCenter(): { lng: number; lat: number }; isMoving(): boolean; setBearing(b: number): void; _loaded?: boolean };
+/** Kartenkamera (Zoom, Drehung, Mitte) der ersten Karte */
+async function cam(page: Page) {
+  return page.evaluate(() => {
+    const m = (document.querySelector('[data-testid=map]') as HTMLElement & { __bisimMap: CamMap }).__bisimMap;
+    return { z: m.getZoom(), b: m.getBearing(), c: m.getCenter(), moving: m.isMoving(), loaded: !!m._loaded };
+  });
+}
+/** warten, bis die Karte geladen ist und steht (Anfangs-Zoom auf die Aufgabe abgeschlossen) */
+async function settle(page: Page) {
+  let last = '';
+  let same = 0;
+  for (let i = 0; i < 60; i++) {
+    const c = await cam(page);
+    const key = `${c.z.toFixed(3)}|${c.b.toFixed(2)}|${c.c.lng.toFixed(5)}`;
+    same = c.loaded && !c.moving && key === last ? same + 1 : 0;
+    if (same >= 2) return c;
+    last = key;
+    await page.waitForTimeout(250);
+  }
+  return cam(page);
 }
 
 test('Start und Navigation', async ({ page, isMobile }) => {
@@ -123,9 +156,11 @@ test('Route Builder: Zwischenpunkte', async ({ page }) => {
   // so lange auf verschiedene Stellen tippen, bis ein Punkt auf einer Straße liegt
   for (const [fx, fy] of [[0.5, 0.5], [0.4, 0.45], [0.6, 0.4], [0.45, 0.6], [0.55, 0.3], [0.35, 0.35], [0.65, 0.55]]) {
     await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy);
-    if (await page.getByText(/Tippe Zwischenpunkte \(1\)/).isVisible()) break;
+    // ein einfacher Tipp gilt erst nach der Doppeltipp-Wartezeit (sonst wären zwei schnelle Tipps ein Doppeltipp)
+    await page.waitForTimeout(450);
+    if (await page.getByText(/Tippe Zwischenpunkte \([1-9]\d*\)/).isVisible()) break;
   }
-  await expect(page.getByText(/Tippe Zwischenpunkte \(1\)/)).toBeVisible();
+  await expect(page.getByText(/Tippe Zwischenpunkte \([1-9]\d*\)/)).toBeVisible();
   await page.getByTestId('route-submit').click();
   await expect(page.getByTestId('route-feedback')).toBeVisible({ timeout: 20000 });
 });
@@ -148,11 +183,16 @@ test('Simulation im Kartenmodus mit Kartenrotation', async ({ page }) => {
   await expect(page.getByTestId('sim-question')).toContainText('Auf welcher Straße');
   await waitMap(page);
   // Karte ist in Blickrichtung gedreht: Kompassnadel ist nicht genordet (außer bei Kurs ~0°)
-  await expect(page.getByRole('radio', { name: 'Blickrichtung' })).toHaveAttribute('aria-checked', 'true');
-  await page.getByRole('radio', { name: 'N oben' }).click();
-  await page.waitForTimeout(700);
-  const transform = await page.locator('.maplibregl-ctrl-compass .maplibregl-ctrl-icon').evaluate((e) => getComputedStyle(e).transform);
-  expect(['none', 'matrix(1, 0, 0, 1, 0, 0)']).toContain(transform);
+  const bearing = async () => (await settle(page)).b;
+  await expect(page.getByTestId('heading-up')).toBeVisible();
+  const headingBearing = await bearing();
+  // Kompass antippen = Norden oben; „↑ Blickrichtung“ dreht wieder zurück
+  await page.locator('.maplibregl-ctrl-compass').click();
+  expect(Math.abs(await bearing())).toBeLessThan(0.5);
+  await page.getByTestId('heading-up').click();
+  expect(Math.abs((await bearing()) - headingBearing)).toBeLessThan(0.5);
+  await page.locator('.maplibregl-ctrl-compass').click();
+  expect(Math.abs(await bearing())).toBeLessThan(0.5);
   await page.locator('.choices .choice').first().click();
   await expect(page.getByTestId('sim-feedback')).toBeVisible();
   await page.getByTestId('sim-next').click();
@@ -511,9 +551,11 @@ test('Zwischenpunkte verraten keine Route; Zeichnung wird live erkannt', async (
   await page.getByRole('radio', { name: 'Zwischenpunkte' }).click();
   for (const [fx, fy] of [[0.5, 0.5], [0.4, 0.45], [0.6, 0.4], [0.45, 0.6], [0.55, 0.3], [0.35, 0.35], [0.65, 0.55], [0.3, 0.6], [0.7, 0.3], [0.5, 0.25]]) {
     await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy);
-    if (await page.getByText(/Tippe Zwischenpunkte \(1\)/).isVisible()) break;
+    // ein einfacher Tipp gilt erst nach der Doppeltipp-Wartezeit (sonst wären zwei schnelle Tipps ein Doppeltipp)
+    await page.waitForTimeout(450);
+    if (await page.getByText(/Tippe Zwischenpunkte \([1-9]\d*\)/).isVisible()) break;
   }
-  await expect(page.getByText(/Tippe Zwischenpunkte \(1\)/)).toBeVisible();
+  await expect(page.getByText(/Tippe Zwischenpunkte \([1-9]\d*\)/)).toBeVisible();
   // Vor dem Einreichen gibt es keine berechnete Route (nur Punkte); Bewertung erst nach „Einreichen“
   await expect(page.getByTestId('route-feedback')).toHaveCount(0);
 });
@@ -574,25 +616,113 @@ test('Serie mit Auswertung am Ende: zurückblättern, Antwort ändern, einmal we
   await expect(page.getByTestId('summary').locator('tbody tr')).toHaveCount(count);
 });
 
-test('Kartenmaximierung: Karte füllt den Bildschirm, nichts geht verloren', async ({ page }) => {
+test('Vollbild: Trainingsbereich füllt den Bildschirm, Kartenausschnitt und Aufgabe bleiben erhalten', async ({ page }) => {
   await page.goto('/#/route');
   await page.getByTestId('route-start-btn').click();
   await waitMap(page);
   const target = await page.getByTestId('route-target').textContent();
+  // keine Drehknöpfe mehr – Vollbild sitzt oben links in der Kartenleiste
+  await expect(page.getByRole('radio', { name: 'N oben' })).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: 'Drehen' })).toHaveCount(0);
+  await settle(page);
+  await page.evaluate(() => (document.querySelector('[data-testid=map]') as HTMLElement & { __bisimMap: CamMap }).__bisimMap.setBearing(37));
+  const camBefore = await cam(page);
   await page.getByTestId('map-maximize').click();
-  await expect(page.getByTestId('max-strip')).toBeVisible();
+  await expect(page.locator('.trainer.fs-active')).toBeVisible();
   const vp = page.viewportSize()!;
-  const box = (await page.locator('.map-wrap.maxed').boundingBox())!;
+  const box = (await page.locator('.trainer.fs-active').boundingBox())!;
   expect(box.width).toBeGreaterThanOrEqual(vp.width - 1);
   expect(box.height).toBeGreaterThanOrEqual(vp.height - 1);
   await expect(page.locator('.bottom-nav')).toBeHidden();
-  await page.getByTestId('map-restore').click();
-  await expect(page.getByTestId('max-strip')).toHaveCount(0);
+  // Aufgabe, Ziel und Antwortbereich bleiben erreichbar
   await expect(page.getByTestId('route-target')).toHaveText(target!);
-  // Escape verlässt die Maximierung ebenfalls
+  await expect(page.getByTestId('route-target')).toBeInViewport();
+  const camIn = await settle(page);
+  expect(Math.abs(camIn.b - 37)).toBeLessThan(0.5);
+  expect(Math.abs(camIn.z - camBefore.z)).toBeLessThan(0.6);
   await page.getByTestId('map-maximize').click();
+  await expect(page.locator('.trainer.fs-active')).toHaveCount(0);
+  await expect(page.getByTestId('route-target')).toHaveText(target!);
+  const bAfter = (await settle(page)).b;
+  expect(Math.abs(bAfter - 37)).toBeLessThan(0.5);
+  // Escape verlässt das Vollbild ebenfalls
+  await page.getByTestId('map-maximize').click();
+  await expect(page.locator('.trainer.fs-active')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('max-strip')).toHaveCount(0);
+  await expect(page.locator('.trainer.fs-active')).toHaveCount(0);
+});
+
+test('Gesten: Doppeltipp zoomt an der Stelle und gibt keine Antwort; einfacher Tipp antwortet', async ({ page }) => {
+  await page.goto('/#/quiz');
+  await page.getByTestId('quiz-start').click();
+  await waitMap(page);
+  const b = await mapBox(page);
+  const z0 = (await settle(page)).z;
+  await page.mouse.dblclick(b.x + b.width * 0.5, b.y + b.height * 0.55);
+  const z1 = (await settle(page)).z;
+  expect(z1).toBeGreaterThan(z0 + 0.5);
+  // keine Antwort ausgelöst
+  await expect(page.getByTestId('undo-now')).toHaveCount(0);
+  await expect(page.getByTestId('quiz-feedback')).toHaveCount(0);
+  // Doppeltipp auch im Vollbild
+  await page.getByTestId('map-maximize').click();
+  await page.waitForTimeout(400);
+  const b2 = await mapBox(page);
+  await page.mouse.dblclick(b2.x + b2.width * 0.4, b2.y + b2.height * 0.5);
+  await page.waitForTimeout(900);
+  await expect(page.getByTestId('undo-now')).toHaveCount(0);
+  await expect(page.getByTestId('quiz-feedback')).toHaveCount(0);
+  // einfacher Tipp ist eine Antwort
+  await page.mouse.click(b2.x + b2.width * 0.5, b2.y + b2.height * 0.5);
+  await expect(page.getByTestId('undo-now').or(page.getByTestId('quiz-feedback'))).toBeVisible();
+});
+
+test('Gesten (Touch): doppeltippen, halten und nach oben ziehen vergrößert, nach unten verkleinert – ohne Antwort', async ({ page, context, isMobile }) => {
+  test.skip(!isMobile, 'Touch-Gesten nur auf dem Smartphone');
+  await page.goto('/#/quiz');
+  await page.getByTestId('quiz-start').click();
+  await waitMap(page);
+  const b = await mapBox(page);
+  const cdp = await context.newCDPSession(page);
+  const x = b.x + b.width / 2;
+  const y = b.y + b.height / 2;
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', yy: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: yy, id: 1 }] });
+  // ohne Wartezeiten: der zweite Tipp muss innerhalb von 0,5 s folgen (unter Last sind CDP-Aufrufe langsam)
+  const tapDrag = async (dy: number) => {
+    await touch('touchStart', y);
+    await touch('touchEnd', y);
+    await touch('touchStart', y);
+    for (let i = 1; i <= 10; i++) await touch('touchMove', y + (dy * i) / 10);
+    await touch('touchEnd', y + dy);
+  };
+  const z0 = (await settle(page)).z;
+  await tapDrag(-120);
+  const z1 = (await settle(page)).z;
+  expect(z1).toBeGreaterThan(z0 + 0.4);
+  await tapDrag(120);
+  const z2 = (await settle(page)).z;
+  expect(z2).toBeLessThan(z1 - 0.4);
+  // Doppeltipp per Touch zoomt ebenfalls, ohne Antwort
+  await touch('touchStart', y);
+  await touch('touchEnd', y);
+  await touch('touchStart', y);
+  await touch('touchEnd', y);
+  const z3 = (await settle(page)).z;
+  expect(z3).toBeGreaterThan(z2 + 0.4);
+  await expect(page.getByTestId('undo-now')).toHaveCount(0);
+  await expect(page.getByTestId('quiz-feedback')).toHaveCount(0);
+  // Einstellung umkehren: nach oben ziehen verkleinert
+  await page.goto('/#/einstellungen');
+  await page.getByTestId('zoom-drag-up').uncheck();
+  await page.goto('/#/quiz'); // laufendes Quiz wird fortgesetzt
+  await waitMap(page);
+  const w0 = (await settle(page)).z;
+  await tapDrag(-120);
+  expect((await settle(page)).z).toBeLessThan(w0 - 0.4);
+  // einfacher Tipp ist eine Antwort
+  await touch('touchStart', y);
+  await touch('touchEnd', y);
+  await expect(page.getByTestId('undo-now').or(page.getByTestId('quiz-feedback'))).toBeVisible();
 });
 
 test('Straße des Tages: stabil für den Tag', async ({ page }) => {
@@ -724,7 +854,7 @@ test('Wiederherstellung: Rückfallkopie nach „Alles löschen“, Warnung vor V
   await expect(page.getByTestId('backup-internal')).toContainText('2 Antworten', { timeout: 20000 });
 });
 
-test('Layout: Antworten liegen neben bzw. unter der Karte, nie darüber; maximiert per Antwortleiste', async ({ page, isMobile }) => {
+test('Layout: Antworten liegen neben bzw. unter der Karte, nie darüber – auch im Vollbild', async ({ page, isMobile }) => {
   await page.goto('/#/kreuzung');
   await onlyTypes(page, ['Welche Straße kreuzt?']);
   await page.getByTestId('net-start').click();
@@ -734,16 +864,13 @@ test('Layout: Antworten liegen neben bzw. unter der Karte, nie darüber; maximie
   if (isMobile) expect(choices.y).toBeGreaterThanOrEqual(map.y + map.height - 1);
   else expect(choices.x).toBeGreaterThanOrEqual(map.x + map.width - 1);
   expect(map.height).toBeGreaterThan(200);
-  // maximiert: Antworten bleiben erreichbar und lassen sich ausblenden
+  // Vollbild: Antworten bleiben im selben Layout erreichbar
   await page.getByTestId('map-maximize').click();
-  await expect(page.locator('.choices').first()).toBeVisible();
-  await page.getByTestId('max-dock').click();
-  await expect(page.locator('.choices').first()).toBeHidden();
-  await page.getByTestId('max-dock').click();
+  await expect(page.locator('.choices').first()).toBeInViewport();
   await page.locator('.choices .choice').first().click();
   await page.getByTestId('undo-now').click();
-  await expect(page.getByTestId('net-feedback')).toBeVisible();
-  await page.getByTestId('map-restore').click();
+  await expect(page.getByTestId('net-feedback')).toBeInViewport();
+  await page.getByTestId('map-maximize').click();
   const fb = (await page.getByTestId('net-feedback').boundingBox())!;
   const map2 = (await page.getByTestId('map').first().boundingBox())!;
   if (isMobile) expect(fb.y).toBeGreaterThanOrEqual(map2.y + map2.height - 1);
@@ -908,6 +1035,8 @@ test('Nachbarstraßen: Bereich automatisch oder per Karte, Lage unterscheiden, m
   await page.getByTestId('nb-pick').click();
   const m = (await page.getByTestId('map').first().boundingBox())!;
   await page.mouse.click(m.x + m.width / 2, m.y + m.height / 2);
+  // der Tipp gilt nach der kurzen Doppeltipp-Wartezeit – danach ist die Auswahl beendet und der Bereich neu gesucht
+  await expect(page.getByTestId('nb-pick')).toHaveText('Auf der Karte wählen');
   await expect(page.getByTestId('nb-facts').or(page.getByTestId('nb-none'))).toBeVisible({ timeout: 20000 });
   await page.getByRole('radio', { name: 'Im selben Viertel' }).click();
   await expect(page.getByTestId('nb-facts')).toBeVisible({ timeout: 20000 });
@@ -1017,6 +1146,42 @@ test('Nachbarstraßen: viele Aufgaben mit ablaufender Bedenkzeit, Neuladen, Absc
   await expect(page.getByTestId('quiz-street')).toBeVisible();
 });
 
+test.describe('automatisch weiter', () => {
+  test.use({ autoNext: 4 });
+  test('Nachbarstraßen: nach der Rückmeldung startet die nächste Aufgabe von selbst; Berühren hält an', async ({ page }) => {
+    await page.goto('/#/nachbarstrassen');
+    await expect(page.getByTestId('nb-facts')).toBeVisible({ timeout: 20000 });
+    await page.getByTestId('nb-start').click();
+    await page.getByRole('button', { name: 'Überspringen' }).click();
+    // Schritt 2: markierte Straße erkennen
+    await expect(page.getByTestId('net-question')).toBeVisible();
+    const q1 = await page.getByTestId('daily-step').textContent();
+    await page.locator('.choices .choice').first().click();
+    await expect(page.getByTestId('net-feedback')).toBeVisible({ timeout: 8000 });
+    await expect(page.getByTestId('net-next')).toHaveAttribute('data-auto', /^[0-9]$/);
+    // ohne Zutun: nächste Aufgabe (genau eine weiter, keine doppelte Wertung)
+    await expect(page.getByTestId('net-feedback')).toHaveCount(0, { timeout: 9000 });
+    await expect(page.locator('.sub-dot.current')).toHaveText('2');
+    await expect(page.getByTestId('daily-step')).toHaveText(q1!);
+    await expect.poll(() => attemptCount(page)).toBe(1);
+    // zweite Antwort, dann Karte berühren: Countdown hält an
+    await page.locator('.choices .choice').nth(1).click();
+    await expect(page.getByTestId('net-feedback')).toBeVisible({ timeout: 8000 });
+    const m = await mapBox(page);
+    await page.mouse.move(m.x + m.width / 2, m.y + m.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(m.x + m.width / 2 + 40, m.y + m.height / 2 + 20, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.getByTestId('net-next')).toHaveAttribute('data-auto', 'paused');
+    await page.waitForTimeout(5000);
+    await expect(page.getByTestId('net-feedback')).toBeVisible();
+    await expect(page.locator('.sub-dot.current')).toHaveText('2');
+    await page.getByTestId('net-next').click();
+    await expect(page.locator('.sub-dot.current')).toHaveText('3');
+    await expect.poll(() => attemptCount(page)).toBe(2);
+  });
+});
+
 test('Alte Sicherungskopie (Format 1) verknüpfen: wird übernommen und danach automatisch aktualisiert', async ({ page }) => {
   const demo = fs.readFileSync('tests/fixtures/demo-backup.json', 'utf8');
   await page.addInitScript((content: string) => {
@@ -1097,4 +1262,199 @@ test('Durchlauf durch alle Bereiche: keine protokollierten Fehler', async ({ pag
   await expect(page.getByTestId('error-log-empty')).toBeVisible();
   await expect(page.getByTestId('error-toast')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
+});
+
+test('Wieder öffnen: unterbrochenes Training wird direkt fortgesetzt; beschädigter Zwischenstand wird verworfen', async ({ page, context }) => {
+  await page.goto('/#/quiz');
+  await page.getByTestId('quiz-start').click();
+  await waitMap(page);
+  const street = await page.getByTestId('quiz-street').textContent();
+  const b = await mapBox(page);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.getByTestId('undo-now').click();
+  await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+  // App neu öffnen (neuer Tab = neuer Start) auf der Startseite
+  const p2 = await context.newPage();
+  await p2.goto('/');
+  await expect(p2).toHaveURL(/#\/quiz$/, { timeout: 15000 });
+  await expect(p2.getByTestId('run-notice')).toBeVisible();
+  await expect(p2.getByTestId('quiz-street')).toHaveText(street!);
+  await expect(p2.getByTestId('quiz-feedback')).toBeVisible();
+  // Neuladen im selben Tab bleibt auf der gewählten Seite (keine erneute Umleitung)
+  await p2.goto('/#/einstellungen');
+  await p2.reload();
+  await expect(p2.getByRole('heading', { name: 'Einstellungen' })).toBeVisible();
+  // beschädigter Zwischenstand (z. B. abgebrochenes Schreiben): verworfen, Seite startet sauber, Fehler protokolliert
+  await p2.evaluate(() => localStorage.setItem('bisim-run:quiz', JSON.stringify({ v: 1, id: 'kaputt', updatedAt: Date.now() + 60000, status: 'laufend' })));
+  await p2.evaluate(
+    () =>
+      new Promise<void>((res) => {
+        const r = indexedDB.open('bi-sim');
+        r.onsuccess = () => {
+          const tx = r.result.transaction('kv', 'readwrite');
+          tx.objectStore('kv').put({ v: 1, id: 'kaputt2', status: 'laufend', steps: 'x' }, 'run:quiz');
+          tx.oncomplete = () => {
+            r.result.close();
+            res();
+          };
+        };
+      }),
+  );
+  const p3 = await context.newPage();
+  await p3.goto('/');
+  await p3.waitForTimeout(1500);
+  await expect(p3).toHaveURL(/#\/$|\/$/);
+  await p3.goto('/#/quiz');
+  await expect(p3.getByTestId('quiz-start')).toBeVisible({ timeout: 15000 });
+  const log = await p3.evaluate(() => localStorage.getItem('bisim-run:quiz'));
+  expect(log).toBeNull();
+});
+
+test('Startseite: „Sicherungsdatei verknüpfen“ nur ohne gültige Datei – verschwindet nach dem Verknüpfen, kommt bei gelöschter Datei zurück', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { showSaveFilePicker: () => Promise<FileSystemFileHandle> }).showSaveFilePicker = async () => (await navigator.storage.getDirectory()).getFileHandle('cta-sicherung.json', { create: true });
+  });
+  await page.goto('/');
+  // ohne Lernstand kein Hinweis
+  await expect(page.getByTestId('stats')).toBeVisible();
+  await expect(page.getByTestId('backup-cta')).toHaveCount(0);
+  await answerQuiz(page);
+  await page.goto('/');
+  await expect(page.getByTestId('backup-cta')).toBeVisible();
+  await page.getByTestId('cta-choose').click();
+  await expect(page.getByTestId('backup-cta')).toHaveCount(0);
+  await expect(page.getByTestId('backup-status')).toContainText('cta-sicherung.json', { timeout: 20000 });
+  // Datei extern gelöscht → Hinweis kommt zurück (Startseite prüft beim Anzeigen)
+  await page.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('cta-sicherung.json'));
+  await page.goto('/#/einstellungen');
+  await page.goto('/');
+  await expect(page.getByTestId('backup-cta')).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId('backup-cta')).toContainText('nicht mehr erreichbar');
+  // ungültiger Inhalt: nie überschreiben, Hinweis bleibt
+  await page.evaluate(async () => {
+    const h = await (await navigator.storage.getDirectory()).getFileHandle('cta-sicherung.json', { create: true });
+    const w = await h.createWritable();
+    await w.write('kein json');
+    await w.close();
+  });
+  await page.goto('/#/einstellungen');
+  await page.goto('/');
+  await expect(page.getByTestId('backup-cta')).toContainText('keine gültige Sicherung', { timeout: 10000 });
+  await page.goto('/#/einstellungen');
+  await page.getByTestId('backup-now').click();
+  await page.waitForTimeout(1500);
+  const content = await page.evaluate(async () => (await (await (await navigator.storage.getDirectory()).getFileHandle('cta-sicherung.json')).getFile()).text());
+  expect(content).toBe('kein json');
+  // neu verknüpfen (dieselbe Stelle, neue Datei) → Hinweis verschwindet
+  await page.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('cta-sicherung.json'));
+  await page.goto('/');
+  await page.getByTestId('cta-choose').click();
+  await expect(page.getByTestId('backup-cta')).toHaveCount(0, { timeout: 10000 });
+});
+
+test('Tipp lange drücken: Straße als unbekannt markiert, kommt später wieder; kurzer Tipp bleibt Tipp; Statistik trennt', async ({ page }) => {
+  await page.goto('/#/quiz');
+  await page.getByTestId('quiz-start').click();
+  await waitMap(page);
+  const first = (await page.getByTestId('quiz-street').textContent())!;
+  await expect(page.locator('.task-meta .pill').first()).toHaveText('1 / 10');
+  // kurzer Tipp: normaler Tipp, keine Markierung
+  await page.getByTestId('tip-btn').click();
+  await expect(page.getByTestId('tip-list')).toBeVisible();
+  await expect(page.getByTestId('quiz-feedback')).toHaveCount(0);
+  // lang drücken (ca. 1 s): als unbekannt markiert, Lösung sichtbar, kein zusätzlicher Tipp
+  await page.getByTestId('tip-btn').hover();
+  await page.mouse.down();
+  await page.waitForTimeout(1300);
+  await page.mouse.up();
+  await expect(page.getByTestId('quiz-feedback')).toContainText('Als unbekannt markiert');
+  await expect(page.getByTestId('marked-unknown')).toContainText('noch einmal');
+  await expect(page.locator('.task-meta .pill').first()).toHaveText('1 / 11');
+  // drei andere Aufgaben, dann die Wiederholung
+  for (let k = 0; k < 4; k++) {
+    await page.getByTestId('quiz-next').click();
+    await expect(page.getByTestId('quiz-street')).toBeVisible();
+    if (k < 3) {
+      expect(await page.getByTestId('quiz-street').textContent()).not.toBe(first);
+      const b = await mapBox(page);
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      await page.getByTestId('undo-now').click();
+      await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+    }
+  }
+  await expect(page.getByTestId('quiz-street')).toHaveText(first);
+  await expect(page.getByTestId('retry-pill')).toBeVisible();
+  // Statistik: unbekannt markiert getrennt von falsch
+  await page.goto('/#/fortschritt');
+  await expect(page.getByTestId('unknown-quiz')).toContainText('1 markiert', { timeout: 15000 });
+});
+
+test('Navigationssimulation: abbiegen, Sonstiges (geradeaus bis, Kreuzungen, Tipps), Rückgängig, Neuladen, Ziel erreichen, Statistik', async ({ page }) => {
+  test.setTimeout(150000);
+  await page.emulateMedia({ reducedMotion: 'reduce' }); // keine Animation: schneller, gleiche Logik
+  await page.goto('/#/simulation');
+  await page.getByTestId('nav-card').getByRole('radio', { name: /Nah/ }).click();
+  await page.getByTestId('nav-start').click();
+  await expect(page.getByTestId('navsim')).toBeVisible({ timeout: 20000 });
+  await expect(page.locator('[data-testid^=nav-opt-], [data-testid=nav-deadend-turn]').first()).toBeVisible({ timeout: 20000 });
+  const target = (await page.getByTestId('nav-target').textContent())!.trim();
+  expect(target.length).toBeGreaterThan(2);
+  const stats = page.getByTestId('nav-stats');
+
+  // Unbekannte Straße bei „Geradeaus bis …“: klare Meldung, keine Bewegung, keine Entscheidung
+  await page.getByTestId('nav-other').click();
+  await page.getByTestId('nav-until').fill('Gibtsnichtstraße');
+  await page.getByTestId('nav-until-go').click();
+  await expect(page.getByTestId('nav-menu-err')).toContainText('keine bekannte Straße');
+  await expect(stats).toContainText('0 Entsch.');
+
+  // Tipp „Richtung zum Ziel“ zählt als Hilfe
+  await page.getByTestId('nav-tip-dir').click();
+  await expect(page.getByTestId('nav-fb')).toContainText('Luftlinie');
+  await expect(stats).toContainText('Hilfen 1');
+
+  // eine Entscheidung treffen und rückgängig machen: Zähler stimmen
+  const opt = page.locator('[data-testid^=nav-opt-]').first();
+  if (await opt.isVisible()) {
+    await opt.click();
+    await expect(stats).toContainText('1 Entsch.');
+    await page.getByTestId('nav-undo').click();
+    await expect(stats).toContainText('0 Entsch.');
+    await expect(stats).toContainText('↶ 1');
+  }
+
+  // Neuladen: gleiche Aufgabe, gleicher Stand
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(page.getByTestId('navsim')).toBeVisible({ timeout: 20000 });
+  await expect(page.getByTestId('nav-target')).toHaveText(target);
+  await expect(stats).toContainText('Hilfen 1');
+  await expect(stats).toContainText('↶ 1');
+
+  // zum Ziel: mit „beste Abzweigung“ (Hilfe) bzw. einziger Möglichkeit / Wenden
+  for (let i = 0; i < 80; i++) {
+    if (await page.getByTestId('nav-result').isVisible()) break;
+    const turn = page.getByTestId('nav-deadend-turn');
+    const opts = page.locator('[data-testid^=nav-opt-]');
+    await expect(opts.or(turn).first()).toBeEnabled();
+    if (await turn.isVisible()) {
+      await turn.click();
+      continue;
+    }
+    if ((await opts.count()) === 1) {
+      await opts.first().click();
+      continue;
+    }
+    if (!(await page.getByTestId('nav-menu').isVisible())) await page.getByTestId('nav-other').click();
+    await page.getByTestId('nav-tip-best').click();
+    await page.locator('.nav-opt.best').click();
+  }
+  const res = page.getByTestId('nav-result');
+  await expect(res).toBeVisible();
+  await expect(res).toContainText(`Ziel erreicht: ${target}`);
+  await expect(page.getByTestId('nav-decisions')).toContainText('0 falsch');
+  await expect(page.getByTestId('nav-undos')).toContainText('1×');
+  await page.getByTestId('nav-finish').click();
+  await expect(page.getByTestId('sim-summary')).toContainText('Ziel erreicht');
+  await expect(page.getByTestId('nav-totals')).toContainText('1 von 1 Zielen erreicht');
 });

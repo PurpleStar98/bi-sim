@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { applyTips, KIND_LABEL, tipCost, tipDetail, type Tip } from '../learning/tips';
 
 /** Tipps mit außen gehaltenem Zähler (z. B. je Unteraufgabe einer Serie gespeichert) */
@@ -27,14 +27,81 @@ export function useTips(tips: Tip[], resetKey: unknown, locked = false) {
 }
 export type TipsCtl = ReturnType<typeof useTips>;
 
-/** Schaltfläche „Tipp“: zeigt den Abzug des nächsten Tipps an */
-export function TipButton({ ctl, disabled }: { ctl: TipsCtl; disabled?: boolean }) {
-  if (!ctl.count) return null;
+/** Dauer des langen Drückens (ms) */
+export const LONG_PRESS_MS = 900;
+
+/**
+ * Schaltfläche „Tipp“: zeigt den Abzug des nächsten Tipps an.
+ * Mit `onLongPress`: ca. 1 Sekunde gedrückt halten markiert die Aufgabe als „unbekannt“ (Fortschrittsring zeigt
+ * die Haltezeit). Kurzes Antippen bleibt der normale Tipp; nach dem langen Drücken wird kein Tipp ausgelöst,
+ * und es gibt kein Kontextmenü/keine Textauswahl.
+ */
+export function TipButton({ ctl, disabled, onLongPress }: { ctl: TipsCtl; disabled?: boolean; onLongPress?: () => void }) {
+  const [pressing, setPressing] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fired = useRef(false);
+  const cb = useRef(onLongPress);
+  cb.current = onLongPress;
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  if (!ctl.count && !onLongPress) return null;
   const next = ctl.next;
+  const canLong = !!onLongPress && !disabled;
+  const cancel = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    setPressing(false);
+  };
+  const down = (e: React.PointerEvent) => {
+    if (!canLong || e.button > 0) return;
+    fired.current = false;
+    setPressing(true);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      fired.current = true;
+      setPressing(false);
+      try {
+        navigator.vibrate?.(30);
+      } catch {
+        /* ohne Vibration */
+      }
+      cb.current?.();
+    }, LONG_PRESS_MS);
+  };
+  const click = () => {
+    // Klick nach langem Drücken: kein zusätzlicher Tipp
+    if (fired.current) {
+      fired.current = false;
+      return;
+    }
+    ctl.reveal();
+  };
+  const title = [next ? `${KIND_LABEL[next.kind]}: ${next.title} (−${Math.round(next.cost * 100)} %)` : ctl.count ? 'Keine weiteren Tipps' : 'Keine Tipps', canLong ? 'Lange drücken: als „unbekannt“ markieren' : ''].filter(Boolean).join(' · ');
   return (
-    <button type="button" className="btn tip-btn" onClick={ctl.reveal} disabled={disabled || !next} data-testid="tip-btn" title={next ? `${KIND_LABEL[next.kind]}: ${next.title} (−${Math.round(next.cost * 100)} %)` : 'Keine weiteren Tipps'}>
+    <button
+      type="button"
+      className={`btn tip-btn ${pressing ? 'pressing' : ''} ${canLong ? 'has-long' : ''}`}
+      onClick={click}
+      onPointerDown={down}
+      onPointerUp={cancel}
+      onPointerLeave={cancel}
+      onPointerCancel={cancel}
+      onContextMenu={(e) => {
+        if (canLong) e.preventDefault();
+      }}
+      disabled={disabled || (!next && !canLong)}
+      aria-disabled={!next}
+      data-testid="tip-btn"
+      title={title}
+      style={{ '--lp': `${LONG_PRESS_MS}ms` } as React.CSSProperties}
+    >
       <span aria-hidden="true">💡</span> Tipp{ctl.n ? ` ${ctl.n}/${ctl.count}` : ''}
       {next && <span className="tip-cost">−{Math.round(next.cost * 100)} %</span>}
+      {canLong && <span className="lp-ring" aria-hidden="true" />}
     </button>
   );
 }

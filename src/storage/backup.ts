@@ -54,6 +54,8 @@ export interface BackupState {
     supported?: boolean;
     /** gewählte Datei enthält Antworten, die im aktuellen Stand fehlen → nicht überschreiben, bis übernommen oder bewusst freigegeben */
     hold?: { attempts: number; exportedAt?: string };
+    /** Prüfung der verknüpften Datei: nicht mehr vorhanden/lesbar bzw. keine BI-SIM-Sicherung (dann nie überschreiben) */
+    problem?: 'missing' | 'invalid';
   };
   /** Schrumpfschutz ausgelöst: automatische Sicherung angehalten */
   blocked?: { at: number; current: BackupCounts; saved: BackupCounts };
@@ -154,6 +156,16 @@ async function writeHandle(h: FileSystemFileHandle, text: string) {
 
 type Listener = (s: BackupState) => void;
 
+/** Grobe Prüfung, ob ein Dateiinhalt eine BI-SIM-Sicherung ist (alle Formate seit v0.3) */
+export function looksLikeBackup(text: string): boolean {
+  try {
+    const b = JSON.parse(text) as Partial<Backup> | null;
+    return !!b && typeof b === 'object' && (Array.isArray(b.attempts) || Array.isArray(b.items));
+  } catch {
+    return false;
+  }
+}
+
 export class BackupManager {
   state: BackupState = { internal: {}, external: {} };
   private listeners = new Set<Listener>();
@@ -179,6 +191,7 @@ export class BackupManager {
     const h = await this.getHandle();
     if (h) this.state.external.permission = await permissionOf(h);
     this.emit();
+    this.checkExternal().catch(() => {});
     const off = onDataWrite(() => this.changed());
     this.offWrite = () => {
       off();
@@ -298,7 +311,8 @@ export class BackupManager {
     }
     // 2. Externe Datei (nur mit erteilter Berechtigung – sonst Hinweis; nie über eine Datei mit fehlenden Antworten)
     const h = await this.getHandle();
-    if (h && !this.state.external.hold) {
+    // eine Datei, die keine BI-SIM-Sicherung (mehr) ist, wird nie überschrieben
+    if (h && !this.state.external.hold && this.state.external.problem !== 'invalid') {
       const perm = await permissionOf(h);
       this.state.external.permission = perm;
       if (perm === 'granted' && same(this.state.external)) {
@@ -306,7 +320,7 @@ export class BackupManager {
       } else if (perm === 'granted') {
         try {
           await writeHandle(h, text);
-          this.state.external = { ...this.state.external, at: now, counts, checksum: backup.checksum, error: undefined, errorAt: undefined, name: h.name };
+          this.state.external = { ...this.state.external, at: now, counts, checksum: backup.checksum, error: undefined, errorAt: undefined, name: h.name, problem: undefined };
         } catch (e) {
           this.state.external = { ...this.state.external, error: (e as Error).message || 'Schreiben fehlgeschlagen', errorAt: now };
         }
@@ -382,6 +396,35 @@ export class BackupManager {
     await this.save();
     await this.run({ force: true });
     return { merged, name: h.name };
+  }
+
+  /**
+   * Ist die verknüpfte Datei noch vorhanden, lesbar und eine BI-SIM-Sicherung? Prüft ohne Rückfrage an den Nutzer
+   * (ohne erteilte Freigabe: 'prompt'). Das Ergebnis steht in state.external.problem.
+   */
+  async checkExternal(): Promise<'none' | 'ok' | 'prompt' | 'missing' | 'invalid'> {
+    const h = await this.getHandle();
+    if (!h) return 'none';
+    const perm = await permissionOf(h);
+    if (perm !== this.state.external.permission) {
+      this.state.external.permission = perm;
+      this.emit();
+    }
+    if (perm !== 'granted') return 'prompt';
+    let res: 'ok' | 'missing' | 'invalid' = 'ok';
+    try {
+      const text = await (await h.getFile()).text();
+      if (text.trim() && !looksLikeBackup(text)) res = 'invalid';
+    } catch {
+      res = 'missing';
+    }
+    const problem = res === 'ok' ? undefined : res;
+    if (this.state.external.problem !== problem) {
+      this.state.external.problem = problem;
+      await this.save();
+      if (!problem) this.schedule(0);
+    }
+    return res;
   }
 
   /** Datei mit fehlenden Antworten trotzdem überschreiben (bewusste Entscheidung) */

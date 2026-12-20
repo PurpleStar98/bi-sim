@@ -28,6 +28,7 @@ import { compareNames, comparisonText, type NameComparison } from '../learning/s
 import { drawNameComparison, drawTips } from '../map/overlays';
 import { RouteRunner } from './RouteRunner';
 import type { RouteFeedback } from '../routing/evaluate';
+import { onStreet } from '../data/grammar';
 
 type Phase = 'loading' | 'where' | 'questions' | 'route' | 'summary';
 export interface SimHistoryEntry {
@@ -318,7 +319,7 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
     if (k === 'where') {
       const ok = e.choice === start.street.name;
       const cmp = !ok && e.choice ? compareNames(ds, e.choice, start.street) : undefined;
-      return fin(ok ? 1 : 0, ok ? `Richtig – du stehst auf der ${start.street.name}.` : `${e.choice ? `„${e.choice}“ ist falsch. ` : ''}Du stehst auf der ${start.street.name}.`, { cmp: cmp?.shown ? cmp : undefined, cmpText: cmp ? comparisonText(ds, cmp, formatDistance) : undefined });
+      return fin(ok ? 1 : 0, ok ? `Richtig – du stehst ${onStreet(start.street.name)}.` : `${e.choice ? `„${e.choice}“ ist falsch. ` : ''}Du stehst ${onStreet(start.street.name)}.`, { cmp: cmp?.shown ? cmp : undefined, cmpText: cmp ? comparisonText(ds, cmp, formatDistance) : undefined });
     }
     if (k === 'next' && crossing) {
       const names = crossing.streets.map((i) => ds.streets[i].name);
@@ -503,7 +504,7 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
       <MapView
         ds={ds}
         onReady={setHandle}
-        maxTitle={question}
+       
         onClick={(p) => {
           if (!viewLocate || locked) return;
           handle?.setPoints('locate', [{ p, color: '#fd7e14', radius: 9 }]);
@@ -514,7 +515,7 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
         showDistricts={viewLocate}
         imagery={imagery && !viewLocate}
       >
-        {!viewLocate && <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable headingLabel="Blickrichtung" onRotate={orient.rotate} imagery={imagery} onImagery={setImagery} />}
+        {!viewLocate && <OrientationBar headingLabel="Blickrichtung" onHeading={orient.alignHeading} imagery={imagery} onImagery={setImagery} />}
       </MapView>
       {!locked && sub !== 'locate' &&
         (deferred ? (

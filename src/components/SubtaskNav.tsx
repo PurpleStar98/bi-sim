@@ -14,12 +14,17 @@ export type SeriesMode = 'sofort' | 'ende';
  *  - Modus „sofort“: Auswertung direkt nach jeder Antwort (danach nur noch ansehen)
  *  - Modus „ende“: Antworten bis zur Auswertung der Serie änderbar; gewertet wird einmal am Ende
  */
-export function useSeries<E extends object>(n: number, mode: SeriesMode) {
+export function useSeries<E extends object>(base: number, mode: SeriesMode) {
   // in einer fortsetzbaren Sitzung (Tagestraining) wird der ganze Serienstand mitgespeichert
   const [idx, setIdx] = useStepState('series.idx', 0);
   const [frontier, setFrontier] = useStepState('series.frontier', 0);
-  const [entries, setEntries] = useStepState<E[]>('series.entries', () => Array.from({ length: n }, () => ({}) as E));
+  const [entries, setEntries] = useStepState<E[]>('series.entries', () => Array.from({ length: base }, () => ({}) as E));
   const [evaluated, setEvaluated] = useStepState('series.evaluated', false);
+  // Reihenfolge der Aufgaben (Position → Aufgabe); null = unverändert. Wiedervorlagen fügen Positionen ein.
+  const [order, setOrder] = useStepState<number[] | null>('series.order', null);
+  const n = order ? order.length : base;
+  /** Aufgabe (Index in der ursprünglichen Liste) an einer Position */
+  const baseOf = (i: number) => (order ? (order[i] ?? i) : i);
   const patch = (i: number, p: Partial<E>) =>
     setEntries((cur) => {
       const next = cur.slice();
@@ -35,7 +40,25 @@ export function useSeries<E extends object>(n: number, mode: SeriesMode) {
     setFrontier((f) => Math.max(f, nx));
     setIdx(nx);
   };
-  return { idx, frontier, entries, patch, go, advance, evaluated, setEvaluated, mode, n, isLast: idx >= n - 1, setEntries };
+  /**
+   * Aufgabe an Position i nach `gap` anderen Aufgaben erneut stellen (z. B. als „unbekannt“ markiert).
+   * Eingefügt wird nur hinter bereits erreichten Aufgaben – deren Antworten verschieben sich nie. Jede Aufgabe wird
+   * höchstens einmal wiederholt. Rückgabe: Position der Wiederholung (oder null).
+   */
+  const requeue = (i: number, gap = 3): number | null => {
+    const cur = order ?? Array.from({ length: base }, (_, k) => k);
+    const b = cur[i];
+    if (b === undefined || cur.filter((x) => x === b).length >= 2) return null;
+    const p = Math.min(cur.length, Math.max(frontier + 1, i + gap + 1));
+    setOrder([...cur.slice(0, p), b, ...cur.slice(p)]);
+    setEntries((e) => {
+      const x = e.slice();
+      if (x.length > p) x.splice(p, 0, {} as E);
+      return x;
+    });
+    return p;
+  };
+  return { idx, frontier, entries, patch, go, advance, evaluated, setEvaluated, mode, n, baseOf, requeue, isLast: idx >= n - 1, setEntries };
 }
 
 /** Felder einer Unteraufgabe für das Speichern im Hintergrund */

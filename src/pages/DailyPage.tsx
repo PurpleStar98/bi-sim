@@ -9,7 +9,7 @@ import { SessionRunner, type SessionPersist } from '../components/SessionRunner'
 import { useChosenStart } from '../components/StartSelect';
 import { useStartPoints } from '../data/startPoints';
 import { ErrorBox, Loading } from '../components/ui';
-import { dehydrate, loadSession, newSessionId, rehydrate, restoreSteps, RESUME_MAX_MS, saveSession, serializeSteps, type SessionSnapshot } from '../learning/sessionStore';
+import { dehydrate, discardRun, loadSession, newSessionId, refsFit, rehydrate, restoreSteps, RESUME_MAX_MS, saveSession, serializeSteps, type SessionSnapshot } from '../learning/sessionStore';
 import { dayKey } from '../stats/stats';
 
 /**
@@ -64,12 +64,24 @@ function DailyInner({ fresh, onNew }: { fresh: boolean; onNew: () => void }) {
           notice = 'Das unterbrochene Training vom letzten Mal wurde beendet – deine Antworten sind gespeichert.';
         }
       }
-      let plan: Plan;
+      let plan: Plan | null = null;
+      if (snap && !(refsFit(snap.steps, ds) && refsFit(snap.stepState, ds))) {
+        discardRun('daily', new Error('Verweise passen nicht zum Datenstand'));
+        snap = null;
+        notice = 'Der gespeicherte Zwischenstand war unvollständig und wurde verworfen – deine Antworten sind gespeichert.';
+      }
       if (snap) {
         // Gebiet der Sitzung (auch wenn inzwischen ein anderes gewählt ist)
-        const sArea = resolveArea(ds, snap.areaKey, areas);
-        plan = { goal: snap.goal, steps: restoreSteps(snap.steps, ds, sArea) };
-      } else {
+        try {
+          const sArea = resolveArea(ds, snap.areaKey, areas);
+          plan = { goal: snap.goal, steps: restoreSteps(snap.steps, ds, sArea) };
+        } catch (e) {
+          discardRun('daily', e);
+          snap = null;
+          notice = 'Der gespeicherte Zwischenstand ließ sich nicht wiederherstellen und wurde verworfen – deine Antworten sind gespeichert.';
+        }
+      }
+      if (!snap || !plan) {
         plan = planDaily({ ds, items, model, area, minutes: settings.dailyMinutes, startPoint: settings.dailyFromStart && chosen ? { node: chosen.node, label: chosen.sp.name } : null });
         snap = {
           v: 1,

@@ -138,36 +138,49 @@ export function ProgressPage() {
           ))}
         </div>
       </Card>
-      <Card title="Selbstständig oder mit Tipp (30 Tage)" actions={<Link to="/bilder">Fotos prüfen</Link>}>
+      <Card title="Sicher, mit Hilfe, unbekannt (30 Tage)" actions={<Link to="/bilder">Fotos prüfen</Link>}>
         {tips.length === 0 ? (
           <p className="muted small">Noch keine Antworten in den letzten 30 Tagen.</p>
         ) : (
-          <table className="table" data-testid="tip-stats">
-            <thead>
-              <tr>
-                <th>Bereich</th>
-                <th className="num">Antworten</th>
-                <th className="num">mit Tipp</th>
-                <th className="num">richtig ohne Tipp</th>
-                <th className="num">richtig mit Tipp</th>
-                <th className="num">„Weiß nicht“</th>
-              </tr>
-            </thead>
-            <tbody>
-              {tips.map((r) => (
-                <tr key={r.module}>
-                  <td>{MOD[r.module] ?? r.module}</td>
-                  <td className="num">{r.total}</td>
-                  <td className="num">{pct(r.tipped / r.total)}</td>
-                  <td className="num">{r.selfOk}</td>
-                  <td className="num">{r.tipOk}</td>
-                  <td className="num">{r.giveUp}</td>
+          <div className="table-scroll">
+            <table className="table" data-testid="tip-stats">
+              <thead>
+                <tr>
+                  <th>Bereich</th>
+                  <th className="num">Antw.</th>
+                  <th className="num" title="richtig ohne Tipp">sicher</th>
+                  <th className="num" title="richtig mit mindestens einem Tipp">mit Hilfe</th>
+                  <th className="num" title="falsch, teilweise richtig oder Zeit abgelaufen">falsch</th>
+                  <th className="num" title="„Weiß nicht“ oder Tipp lange gedrückt">unbekannt</th>
+                  <th className="num" title="Antworten mit Tipp (Zahl der Tipps)">Tipps</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {tips.map((r) => (
+                  <tr key={r.module}>
+                    <td>{MOD[r.module] ?? r.module}</td>
+                    <td className="num">{r.total}</td>
+                    <td className="num tone-text-ok">{r.selfOk}</td>
+                    <td className="num">{r.tipOk}</td>
+                    <td className="num tone-text-bad">{r.wrong}</td>
+                    <td className="num" data-testid={`unknown-${r.module}`}>
+                      {r.giveUp}
+                      {r.marked ? <span className="muted small"> ({r.marked} markiert)</span> : null}
+                    </td>
+                    <td className="num">
+                      {pct(r.tipped / r.total)}
+                      {r.tipsUsed ? <span className="muted small"> ({r.tipsUsed})</span> : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-        <p className="muted small">Mit Tipp gelöste Aufgaben zählen mit reduziertem Ergebnis und nicht für „gefestigt“. „Weiß nicht“ wird nach „nie gehört“ und „komme nicht drauf“ unterschieden (Fehlermuster).</p>
+        <p className="muted small">
+          „sicher“ = richtig ohne Hilfe · „mit Hilfe“ = richtig mit Tipp (zählt reduziert und nicht für „gefestigt“) · „unbekannt“ = „Weiß nicht“ oder Tipp-Knopf lange gedrückt (diese Straßen kommen
+          in der Serie nach einigen Aufgaben noch einmal und werden im Lernplan bevorzugt) · „falsch“ = falsch, teilweise richtig oder zu spät.
+        </p>
       </Card>
       <div className="grid-2">
         <Card title="Kenntnisbereiche (30 Tage)">

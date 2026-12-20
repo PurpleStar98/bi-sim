@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Dataset } from '../data/dataset';
-import { dehydrate, isActiveRun, loadRun, newSessionId, rehydrate, restoreSteps, saveRun, serializeSteps, type RunKey, type SessionSnapshot } from '../learning/sessionStore';
+import { dehydrate, discardRun, loadRun, newSessionId, rehydrate, restoreSteps, saveRun, serializeSteps, usableRun, type RunKey, type SessionSnapshot } from '../learning/sessionStore';
 import type { Plan } from '../learning/planner';
 import type { AreaFilter } from '../data/areas';
 import type { SessionPersist } from './SessionRunner';
@@ -37,12 +37,19 @@ export function useRun<P>(key: RunKey, ds: Dataset | null) {
     let alive = true;
     loadRun(key).then((s) => {
       if (!alive) return;
-      if (isActiveRun(s) && s.data === ds.meta.builtAt && s.payload !== undefined) {
-        snapRef.current = s;
-        stepState.current = rehydrate<Record<string, unknown>>(s.stepState ?? {}, ds);
-        getters.current.clear();
-        setState({ loaded: true, run: { id: s.id, payload: rehydrate<P>(s.payload, ds), step: s.i ?? 0, resumed: true } });
-      } else setState({ loaded: true, run: null });
+      if (usableRun(key, s, ds) && s.payload !== undefined) {
+        try {
+          const payload = rehydrate<P>(s.payload, ds);
+          stepState.current = rehydrate<Record<string, unknown>>(s.stepState ?? {}, ds);
+          snapRef.current = s;
+          getters.current.clear();
+          setState({ loaded: true, run: { id: s.id, payload, step: s.i ?? 0, resumed: true } });
+          return;
+        } catch (e) {
+          discardRun(key, e);
+        }
+      }
+      setState({ loaded: true, run: null });
     });
     return () => {
       alive = false;

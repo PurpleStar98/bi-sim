@@ -306,8 +306,8 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
           </div>
         )}
       </div>
-      <MapView ds={ds} onReady={setHandle} onClick={onClick} drawMode={!fb && !finding && input === 'draw' && drawing} onStroke={onStroke} allowRotate={orient.allowRotate} className="trainer-map" imagery={settings.imagery} streetLabels={labels} maxTitle={<>{task.start.label} → {finding ? 'Ziel suchen' : task.target.label}</>}>
-        <OrientationBar mode={orient.mode} onMode={orient.setMode} headingAvailable headingLabel={heading != null ? (headingLabel ?? 'Fahrtrichtung') : 'Ziel oben'} onRotate={orient.rotate} imagery={settings.imagery} onImagery={(v) => update({ imagery: v })} />
+      <MapView ds={ds} onReady={setHandle} onClick={onClick} drawMode={!fb && !finding && input === 'draw' && drawing} onStroke={onStroke} allowRotate={orient.allowRotate} className="trainer-map" imagery={settings.imagery} streetLabels={labels}>
+        <OrientationBar headingLabel={heading != null ? (headingLabel ?? 'Fahrtrichtung') : 'Ziel oben'} onHeading={orient.alignHeading} imagery={settings.imagery} onImagery={(v) => update({ imagery: v })} />
       </MapView>
       {finding && <UndoBar ctl={pendingCtl} />}
       {!fb && !finding && (

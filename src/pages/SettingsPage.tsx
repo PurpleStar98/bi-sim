@@ -49,9 +49,16 @@ export function SettingsPage() {
           />
           <p className="muted small">Online: detaillierte Karte von OpenFreeMap (Gebäude, Wald, Gewässer), alle Beschriftungen entfernt. Offline: nur die mitgelieferten Straßen und Bezirksgrenzen – funktioniert ohne Internet.</p>
         </div>
-        <div className="field">
-          <span>Standard-Kartenausrichtung</span>
-          <Segmented ariaLabel="Ausrichtung" value={settings.orientation} onChange={(v) => update({ orientation: v })} options={[{ value: 'north', label: 'Norden oben' }, { value: 'heading', label: 'Richtung oben' }, { value: 'manual', label: 'Manuell' }]} />
+        <div className="field" id="gesten">
+          <span>Bedienung der Karte</span>
+          <p className="muted small">
+            Verschieben: ein Finger · Zoomen: zwei Finger auseinander/zusammen oder <strong>doppelt tippen</strong> (vergrößert an der getippten Stelle) · Drehen: zwei Finger drehen (PC: rechte Maustaste ziehen) · Norden oben: Kompass rechts oben antippen ·
+            Vollbild: Knopf oben links. Doppeltippen und Kartengesten lösen nie eine Antwort aus.
+          </p>
+          <label className="check">
+            <input type="checkbox" checked={settings.zoomDragUp} onChange={(e) => update({ zoomDragUp: e.target.checked })} data-testid="zoom-drag-up" /> Ein-Finger-Zoom: doppelt tippen, halten und <strong>nach oben ziehen = vergrößern</strong> (nach unten = verkleinern)
+          </label>
+          <p className="muted small">Ausgeschaltet gilt die umgekehrte Richtung (wie bei Google Maps: nach unten ziehen vergrößert).</p>
         </div>
         <div className="field">
           <span>Standard-Ansicht der Trainingskarten</span>
@@ -85,6 +92,23 @@ export function SettingsPage() {
           <input type="checkbox" checked={settings.tipsEnabled} onChange={(e) => update({ tipsEnabled: e.target.checked })} data-testid="tips-enabled" /> Tipps während der Aufgaben anbieten
         </label>
         <p className="muted small">Jeder Tipp kostet 10–25 % der Punkte (höchstens 50 % je Aufgabe). Mit Tipp gelöste Aufgaben zählen nicht als „selbstständig gelöst“ – für „gefestigt“ ist eine Lösung ohne Tipp nötig.</p>
+        <p className="muted small">Tipp-Knopf <strong>ca. 1 Sekunde gedrückt halten</strong>: Die Straße wird als „unbekannt“ markiert, die Lösung gezeigt und die Aufgabe nach einigen anderen Aufgaben wiederholt.</p>
+        <div className="field">
+          <span>Nach der Rückmeldung automatisch weiter</span>
+          <Segmented ariaLabel="Automatisch weiter" value={String(settings.autoNext)} onChange={(v) => update({ autoNext: Number(v) })} options={[{ value: '0', label: 'aus' }, { value: '4', label: '4 s' }, { value: '6', label: '6 s' }, { value: '10', label: '10 s' }]} />
+          <p className="muted small">Gilt für Aufgabenserien mit Auswertung „Nach jeder Aufgabe“ (z. B. Nachbarstraßen, Quiz). Antippen der Rückmeldung hält den Countdown an; „Nächste Aufgabe“ geht sofort weiter.</p>
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={settings.streak} onChange={(e) => update({ streak: e.target.checked })} data-testid="show-streak" /> Trainingsserie (Flamme) auf der Startseite zeigen
+        </label>
+        <p className="muted small">Ein Tag zählt, wenn du an ihm mindestens 5 Aufgaben beantwortest (Routen und Simulation zählen dreifach). Ein ausgelassener Tag beendet die Serie.</p>
+        <label className="check">
+          <input type="checkbox" checked={settings.resumeOnStart} onChange={(e) => update({ resumeOnStart: e.target.checked })} data-testid="resume-on-start" /> Beim Öffnen der App das zuletzt unterbrochene Training direkt fortsetzen (bis 4 Stunden danach)
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={settings.showHints} onChange={(e) => update({ showHints: e.target.checked })} data-testid="show-hints" /> Bedienhinweise in den Aufgaben anzeigen (z. B. „Tippe auf die Karte, wo du die Straße vermutest …“)
+        </label>
+        <p className="muted small">Ausgeblendete Hinweise schaffen mehr Platz für die Karte. Einzelne Hinweise lassen sich auch direkt mit „×“ ausblenden.</p>
         <label className="field">
           <span>Dauer des Tagestrainings</span>
           <select value={settings.dailyMinutes} onChange={(e) => update({ dailyMinutes: Number(e.target.value) })}>

@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import type { Dataset } from '../data/dataset';
 import { buildAreaFilter, type AreaFilter } from '../data/areas';
 import { kvGet, kvSet, onDataWrite } from '../storage/db';
+import { logError } from '../storage/errorLog';
 import type { Plan, PlanStep } from './planner';
 
 export type SessionStatus = 'geplant' | 'laufend' | 'abgeschlossen';
@@ -166,12 +167,28 @@ export function loadRun(key: RunKey): Promise<SessionSnapshot | null> {
       let s = await kvGet<SessionSnapshot | null>(storageKey(key), null);
       // Übernahme aus v0.6: Tagestraining lag unter 'dailySession'
       if (!s && key === 'daily') s = await kvGet<SessionSnapshot | null>(LEGACY_DAILY_KEY, null);
+      // beschädigte/unvollständige Zwischenstände (z. B. abgebrochenes Schreiben, fremde Version) nicht verwenden
+      let bad = false;
+      if (s && !wellFormed(s)) {
+        bad = true;
+        s = null;
+      }
       // neuerer Stand aus dem synchronen Spiegel (z. B. Neuladen direkt nach einer Antwort)
       const m = mirrorRead(key);
-      if (m && 'ended' in m) {
+      if (m && typeof m === 'object' && 'ended' in m) {
         if (!s || m.updatedAt >= s.updatedAt) s = null;
-      } else if (m && (!s || m.updatedAt > s.updatedAt)) s = m;
-      if (!current.has(key)) current.set(key, s && s.v === 1 ? { ...s, key } : null);
+      } else if (m) {
+        if (!wellFormed(m)) bad = true;
+        else if (!s || m.updatedAt > s.updatedAt) s = m;
+      }
+      if (bad) {
+        // den gültigen (neuesten) Stand behalten, den beschädigten ersetzen
+        logError(`Zwischenstand „${RUN_INFO[key].title}“`, new Error(s ? 'eine beschädigte Kopie wurde ersetzt' : 'beschädigt oder unvollständig – verworfen'), { silent: true });
+        kvSet(storageKey(key), s ?? null).catch(() => {});
+        if (s) mirrorWrite(key, s);
+        else mirrorWrite(key, null, true);
+      }
+      if (!current.has(key)) current.set(key, s ? { ...s, key } : null);
       emit();
       return current.get(key) ?? null;
     })().catch(() => {
@@ -253,6 +270,51 @@ export function resetSessionCache() {
   pendingKeys.clear();
   if (timer) clearTimeout(timer);
   timer = null;
+}
+
+/** Grundstruktur eines Zwischenstands prüfen (Version, Pflichtfelder, Typen) */
+export function wellFormed(s: unknown): s is SessionSnapshot {
+  if (!s || typeof s !== 'object') return false;
+  const o = s as Partial<SessionSnapshot>;
+  return (
+    o.v === 1 &&
+    typeof o.id === 'string' &&
+    typeof o.data === 'string' &&
+    typeof o.updatedAt === 'number' && Number.isFinite(o.updatedAt) &&
+    (o.status === 'geplant' || o.status === 'laufend' || o.status === 'abgeschlossen') &&
+    Array.isArray(o.steps) &&
+    typeof o.i === 'number' &&
+    Array.isArray(o.results) &&
+    !!o.stepState && typeof o.stepState === 'object'
+  );
+}
+
+/** Verweise ({$s}, {$e}) auf Straßen/Kanten müssen im aktuellen Datensatz existieren */
+export function refsFit(v: unknown, ds: Dataset, depth = 0): boolean {
+  if (v === null || typeof v !== 'object' || depth > 60) return true;
+  if (Array.isArray(v)) return v.every((x) => refsFit(x, ds, depth + 1));
+  const o = v as Record<string, unknown>;
+  const keys = Object.keys(o);
+  if (keys.length === 1 && keys[0] === '$s') return typeof o.$s === 'number' && !!ds.streets[o.$s];
+  if (keys.length === 1 && keys[0] === '$e') return typeof o.$e === 'number' && !!ds.edges[o.$e];
+  return Object.values(o).every((x) => refsFit(x, ds, depth + 1));
+}
+
+/** Durchgang verwerfen, weil er sich nicht wiederherstellen lässt (Fehler protokolliert, Antworten bleiben gespeichert) */
+export function discardRun(key: RunKey, err: unknown) {
+  logError(`Fortsetzen „${RUN_INFO[key].title}“`, err, { silent: true });
+  saveRun(key, null, true);
+}
+
+/**
+ * Lässt sich der Zwischenstand mit diesem Datensatz fortsetzen? Laufend, nicht zu alt, gleicher Datenstand und
+ * alle Verweise gültig. Passt er nicht zusammen, wird er verworfen (statt die Seite hängen zu lassen).
+ */
+export function usableRun(key: RunKey, s: SessionSnapshot | null | undefined, ds: Dataset): s is SessionSnapshot {
+  if (!isActiveRun(s) || s.data !== ds.meta.builtAt) return false;
+  if (refsFit(s.payload, ds) && refsFit(s.steps, ds) && refsFit(s.stepState, ds)) return true;
+  discardRun(key, new Error('Verweise passen nicht zum Datenstand'));
+  return false;
 }
 
 /** Ist ein Zwischenstand ein fortsetzbarer, laufender Durchgang? */
