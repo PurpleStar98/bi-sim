@@ -4,19 +4,19 @@
  * dazu Stichproben auf dem echten Bielefeld-Datensatz.
  */
 import { describe, expect, it } from 'vitest';
-import { Dataset, FLAG_CAR, FLAG_MAIN, FLAG_ONEWAY } from '../../src/data/dataset';
+import { Dataset, FLAG_CAR, FLAG_MAIN, FLAG_ONEWAY, FLAG_ROUNDABOUT } from '../../src/data/dataset';
 import { haversine, type LngLat } from '../../src/geo/geo';
 import { analyseManeuvers, junctionInstruction } from '../../src/tasks/junctions';
 import { generateTrack, maneuverText, trackJunctions, endText } from '../../src/tasks/track';
 import { inStreet, onStreet, theStreet, toStreet as zurStreet } from '../../src/data/grammar';
 import {
-  applyMove, canTurnAround, distanceToTarget, driveFrom, endNode, generateNavTask, idealPath, initialNavState, navSummary, navTotals, optionsAt, planStraightCrossings, planStraightUntil,
-  startNode, stepsBackToPreviousStreet, targetNodes, turnAroundOption, undoMove, NAV_LEVELS, type NavTask,
+  applyMove, bestRemaining, canTurnAround, distanceToTarget, driveFrom, endNode, generateNavTask, idealPath, initialNavState, navSummary, navTotals, optionsAt, planStraightCrossings, planStraightUntil,
+  ruleText, sid, startNode, stepsBackToPreviousStreet, straightOption, targetNodes, turnAroundOption, undoMove, NAV_LEVELS, type NavState, type NavTask,
 } from '../../src/tasks/navsim';
 import type { Step } from '../../src/routing/graph';
 import { realDataset, seeded } from './helpers';
 
-const CLASSES = ['residential', 'service', 'primary', 'secondary', 'tertiary', 'unclassified'];
+const CLASSES = ['residential', 'service', 'primary', 'secondary', 'tertiary', 'unclassified', 'motorway', 'motorway_link', 'trunk'];
 const O: LngLat = [8.53, 52.02];
 const toLL = ([x, y]: [number, number]): LngLat => [O[0] + x / 68600, O[1] + y / 111320];
 
@@ -250,19 +250,149 @@ describe('Navigationssimulation (echtes Netz)', () => {
       const tn = targetNodes(ds, task.target);
       let s = initialNavState(ds, task, tn);
       for (let k = 0; k < 150 && s.status === 'fahrt'; k++) {
-        const opts = optionsAt(ds, s.cur, dist);
-        const cand = opts.length ? opts : [turnAroundOption(ds, s.cur, dist)!];
+        const opts = optionsAt(ds, s.cur, dist, tn).filter((o) => !o.rule);
+        const cand = opts.length ? opts : [turnAroundOption(ds, s.cur, dist, tn)!];
         const best = cand.reduce((a, b) => (b.value < a.value ? b : a));
         s = applyMove(ds, s, { steps: driveFrom(ds, best.step, tn).steps, kind: 'abbiegen', label: best.turn }, dist, tn).state;
       }
       const sum = navSummary(task, s);
       expect(sum.reached).toBe(true);
       expect(sum.wrong).toBe(0);
+      expect(sum.overrides).toBe(0);
       expect(sum.len).toBeLessThanOrEqual(Math.round(task.optimal) + 1);
       expect(sum.score).toBeGreaterThan(0.99);
       // idealPath entspricht derselben Länge
       const ideal = [task.start, ...idealPath(ds, task.start, dist, tn)];
       expect(Math.abs(ideal.reduce((a, st) => a + ds.edges[st.edge].len, 0) - task.optimal)).toBeLessThan(1);
     }
+  });
+});
+
+/*
+ * Kartenregeln übergehen: Hauptweg von Süden (A) nach Norden (C). An B links der Einbahnweg
+ * (nur von W nach B befahrbar), rechts die Ostgasse. Ziel: Zielweg westlich von W. Erlaubt geht es
+ * nur außen herum über C – Nordweg – Westweg.
+ */
+describe('Navigationssimulation: Kartenregeln übergehen', () => {
+  const r = makeDataset(
+    { A: [0, 0], B: [0, 100], C: [0, 200], W: [-120, 100], Z: [-240, 100], E: [120, 100], Cw: [-120, 200], E2: [240, 100] },
+    [
+      ['A', 'B', 'Hauptweg'], ['B', 'C', 'Hauptweg'],
+      ['W', 'B', 'Einbahnweg', 'residential', FLAG_CAR | FLAG_MAIN | FLAG_ONEWAY],
+      ['B', 'E', 'Ostgasse'], ['E', 'E2', 'Ostgasse'],
+      ['C', 'Cw', 'Nordweg'], ['Cw', 'W', 'Westweg'], ['W', 'Z', 'Zielweg'],
+    ],
+  );
+  const target = r.street('Zielweg');
+  const dist = distanceToTarget(r.ds, target);
+  const tn = targetNodes(r.ds, target);
+  const start = r.step('A', 'B');
+  const task: NavTask = { start, startStreet: 'Hauptweg', target, targetName: 'Zielweg', optimal: r.ds.edges[start.edge].len + dist[sid(start)] };
+
+  it('bietet links, geradeaus, rechts und Wenden an – auch gegen die Einbahnstraße (markiert)', () => {
+    const opts = optionsAt(r.ds, start, dist, tn);
+    expect(opts.map((o) => `${o.turn}:${o.name}:${o.rule ?? ''}`)).toEqual(['links:Einbahnweg:einbahn', 'geradeaus:Hauptweg:', 'rechts:Ostgasse:']);
+    const ta = turnAroundOption(r.ds, start, dist, tn);
+    expect(ta).toMatchObject({ turn: 'wenden' });
+    expect(ta!.rule).toBeUndefined();
+    // die Empfehlung bleibt die erlaubte Route
+    expect(Math.min(...opts.filter((o) => !o.rule).map((o) => o.value))).toBeCloseTo(task.optimal - r.ds.edges[start.edge].len, 0);
+  });
+
+  it('übergangene Einbahnstraße: erreicht das Ziel, wird vermerkt, zählt nicht als Fehler', () => {
+    const s0 = initialNavState(r.ds, task, tn);
+    expect(endNode(r.ds, s0.cur)).toBe(r.node('B'));
+    const left = optionsAt(r.ds, s0.cur, dist, tn).find((o) => o.rule === 'einbahn')!;
+    const m = applyMove(r.ds, s0, { steps: driveFrom(r.ds, left.step, tn).steps, kind: 'abbiegen', label: 'links (Einbahnweg)' }, dist, tn);
+    expect(m.decision).toMatchObject({ ok: true, rule: 'einbahn' });
+    expect(m.decision.best).toContain('geradeaus');
+    expect(m.state.status).toBe('ziel');
+    const sum = navSummary(task, m.state);
+    expect(sum).toMatchObject({ reached: true, wrong: 0, overrides: 1 });
+    // kürzer als der erlaubte Weg – die Effizienz bleibt bei höchstens 100 %
+    expect(sum.len).toBeLessThan(sum.optimal);
+    expect(sum.score).toBe(1);
+  });
+
+  it('Regel übergangen und dabei ein Umweg: wird trotzdem als Umweg bewertet', () => {
+    // Ziel Nordweg: geradeaus 100 m; gegen die Einbahnstraße + Westweg 220 m
+    const t2 = r.street('Nordweg');
+    const d2 = distanceToTarget(r.ds, t2);
+    const tn2 = targetNodes(r.ds, t2);
+    const contra = r.step('B', 'W');
+    expect(d2[sid(contra)]).toBe(Infinity);
+    // beste erlaubte Fortsetzung nach der übergangenen Regel: über den Westweg
+    expect(bestRemaining(r.ds, contra, d2, tn2)).toBeCloseTo(100, 0);
+    const s: NavState = { cur: r.step('A', 'B'), path: [r.step('A', 'B')], len: 100, decisions: [], undone: [], history: [], helps: 0, undos: 0, status: 'fahrt' };
+    const m = applyMove(r.ds, s, { steps: [contra], kind: 'abbiegen', label: 'links' }, d2, tn2);
+    expect(m.decision.rule).toBe('einbahn');
+    expect(m.decision.ok).toBe(false);
+    expect(m.decision.detour).toBeGreaterThan(100);
+    expect(m.decision.detour).toBeLessThan(140);
+  });
+
+  it('einzige Weiterfahrt verboten: anhalten und selbst entscheiden lassen; bei laufender Geisterfahrt weiterfahren', () => {
+    const one = makeDataset({ A: [0, 0], B: [0, 100], C: [0, 200], D: [0, 300], X: [100, 300] }, [
+      ['A', 'B', 'Zufahrt'],
+      ['C', 'B', 'Einbahn', 'residential', FLAG_CAR | FLAG_MAIN | FLAG_ONEWAY],
+      ['D', 'C', 'Einbahn', 'residential', FLAG_CAR | FLAG_MAIN | FLAG_ONEWAY],
+      ['D', 'X', 'Quer'],
+    ]);
+    const t = one.street('Quer');
+    const targetsQ = targetNodes(one.ds, t);
+    // legal an B angekommen: geradeaus nur gegen die Einbahnstraße → Halt (früher: Sackgasse)
+    const r1 = driveFrom(one.ds, one.step('A', 'B'), targetsQ);
+    expect(r1.stop).toBe('entscheidung');
+    expect(optionsAt(one.ds, one.step('A', 'B'))[0].rule).toBe('einbahn');
+    // schon gegen die Einbahnstraße unterwegs: an C ohne Abzweig weiter bis D (Ziel)
+    const r2 = driveFrom(one.ds, one.step('B', 'C'), targetsQ);
+    expect(r2.stop).toBe('ziel');
+    expect(endNode(one.ds, r2.steps[r2.steps.length - 1])).toBe(one.node('D'));
+  });
+
+  it('Wenden überall – markiert in Einbahnstraße, Kreisverkehr und auf Kraftfahrstraßen; nie auf getrennten Autobahn-Fahrbahnen', () => {
+    const w = makeDataset({ A: [0, 0], B: [0, 100], C: [0, 200], D: [0, 300], E: [0, 400], F: [0, 500] }, [
+      ['A', 'B', 'Einbahn', 'residential', FLAG_CAR | FLAG_MAIN | FLAG_ONEWAY],
+      ['B', 'C', 'Ring', 'residential', FLAG_CAR | FLAG_MAIN | FLAG_ONEWAY | FLAG_ROUNDABOUT],
+      ['C', 'D', 'Bundesstraße', 'trunk'],
+      ['D', 'E', 'Autobahn', 'motorway', FLAG_CAR | FLAG_MAIN | FLAG_ONEWAY],
+      ['E', 'F', 'Wohnweg'],
+    ]);
+    expect(turnAroundOption(w.ds, w.step('A', 'B'))?.rule).toBe('einbahn');
+    expect(turnAroundOption(w.ds, w.step('B', 'C'))?.rule).toBe('einbahn');
+    expect(ruleText('einbahn', true)).toMatch(/Kreisverkehr/);
+    expect(turnAroundOption(w.ds, w.step('C', 'D'))?.rule).toBe('wendeverbot');
+    expect(turnAroundOption(w.ds, w.step('D', 'E'))).toBeNull();
+    expect(turnAroundOption(w.ds, w.step('E', 'F'))?.rule).toBeUndefined();
+    // keine Geisterfahrt auf die Autobahn: vom Wohnweg aus gibt es dort keine Weiterfahrt
+    expect(optionsAt(w.ds, w.step('F', 'E'))).toHaveLength(0);
+  });
+
+  it('Abbiegeverbot laut Karte: Möglichkeit bleibt, markiert; „geradeaus“ bevorzugt die erlaubte Fahrbahn', () => {
+    const t = makeDataset({ A: [0, 0], B: [0, 100], C: [0, 200], L: [-100, 100], R: [100, 100] }, [['A', 'B', 'Hauptweg'], ['B', 'C', 'Hauptweg'], ['B', 'L', 'Linksweg'], ['B', 'R', 'Rechtsweg']]);
+    const ab = t.step('A', 'B');
+    t.ds.turnRules.set(`${ab.edge}|${t.node('B')}`, { no: new Set([t.step('B', 'L').edge]), only: new Set() });
+    const opts = optionsAt(t.ds, ab);
+    expect(opts.map((o) => `${o.turn}:${o.rule ?? ''}`)).toEqual(['links:abbiegeverbot', 'geradeaus:', 'rechts:']);
+    // getrennte Fahrbahnen derselben Straße: geradeaus = erlaubte Fahrbahn, Gegenfahrbahn kein Halt
+    const dual = makeDataset({ A: [0, 0], B: [0, 100], P: [8, 200], Q: [-8, 200], C: [0, 300] }, [
+      ['A', 'B', 'Allee'],
+      ['B', 'P', 'Allee', 'residential', FLAG_CAR | FLAG_MAIN | FLAG_ONEWAY],
+      ['P', 'C', 'Allee', 'residential', FLAG_CAR | FLAG_MAIN | FLAG_ONEWAY],
+      ['C', 'Q', 'Allee', 'residential', FLAG_CAR | FLAG_MAIN | FLAG_ONEWAY],
+      ['Q', 'B', 'Allee', 'residential', FLAG_CAR | FLAG_MAIN | FLAG_ONEWAY],
+    ]);
+    const so = straightOption(dual.ds, dual.step('A', 'B'));
+    expect(so?.rule).toBeUndefined();
+    expect(so?.step).toEqual(dual.step('B', 'P'));
+    expect(optionsAt(dual.ds, dual.step('A', 'B')).some((o) => o.rule === 'einbahn')).toBe(true);
+    const drive = driveFrom(dual.ds, dual.step('A', 'B'), new Set([dual.node('C')]));
+    expect(drive.stop).toBe('ziel');
+  });
+
+  it('alte gespeicherte Stände ohne Regelvermerk bleiben gültig', () => {
+    const s: NavState = { ...initialNavState(r.ds, task, tn), decisions: [{ node: 1, kind: 'abbiegen', label: 'links', ok: true, detour: 0, best: '' }] };
+    expect(navSummary(task, s).overrides).toBe(0);
+    expect(idealPath(r.ds, s.cur, dist, tn).length).toBeGreaterThan(0);
   });
 });

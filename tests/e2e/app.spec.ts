@@ -1401,6 +1401,15 @@ test('Navigationssimulation: abbiegen, Sonstiges (geradeaus bis, Kreuzungen, Tip
   expect(target.length).toBeGreaterThan(2);
   const stats = page.getByTestId('nav-stats');
 
+  // Luftbild auch hier (Standard laut Einstellung „Luftbild bevorzugen“), umschaltbar
+  await expect(page.getByTestId('map')).toHaveAttribute('data-imagery', '1');
+  await page.getByTestId('navsim').getByTestId('imagery-toggle').click();
+  await expect(page.getByTestId('map')).toHaveAttribute('data-imagery', '0');
+  await page.getByTestId('navsim').getByTestId('imagery-toggle').click();
+  await expect(page.getByTestId('map')).toHaveAttribute('data-imagery', '1');
+  // Wenden steht immer direkt zur Wahl (nicht nur in der Sackgasse)
+  await expect(page.locator('[data-testid=nav-turn], [data-testid=nav-deadend-turn]').first()).toBeVisible();
+
   // Unbekannte Straße bei „Geradeaus bis …“: klare Meldung, keine Bewegung, keine Entscheidung
   await page.getByTestId('nav-other').click();
   await page.getByTestId('nav-until').fill('Gibtsnichtstraße');
@@ -1431,18 +1440,23 @@ test('Navigationssimulation: abbiegen, Sonstiges (geradeaus bis, Kreuzungen, Tip
   await expect(stats).toContainText('Hilfen 1');
   await expect(stats).toContainText('↶ 1');
 
-  // zum Ziel: mit „beste Abzweigung“ (Hilfe) bzw. einziger Möglichkeit / Wenden
+  // zum Ziel: mit „beste Abzweigung“ (Hilfe) bzw. einziger erlaubter Möglichkeit / Wenden
   for (let i = 0; i < 80; i++) {
     if (await page.getByTestId('nav-result').isVisible()) break;
     const turn = page.getByTestId('nav-deadend-turn');
     const opts = page.locator('[data-testid^=nav-opt-]');
+    const legal = page.locator('[data-testid^=nav-opt-][data-rule=""]');
     await expect(opts.or(turn).first()).toBeEnabled();
     if (await turn.isVisible()) {
       await turn.click();
       continue;
     }
-    if ((await opts.count()) === 1) {
-      await opts.first().click();
+    if ((await legal.count()) === 1) {
+      await legal.first().click();
+      continue;
+    }
+    if ((await legal.count()) === 0) {
+      await page.getByTestId('nav-turn').click();
       continue;
     }
     if (!(await page.getByTestId('nav-menu').isVisible())) await page.getByTestId('nav-other').click();

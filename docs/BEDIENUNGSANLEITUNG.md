@@ -196,13 +196,14 @@ Mit dem Knopf „Luftbild/Karte“ oben links wechselst du die Ansicht. Mit eine
 
 1. Stufe wählen: **Nah** (ca. 0,7–1,6 km), **Mittel** (1,5–3,2 km) oder **Weit** (3–6,5 km); optional „Straßennamen an Abzweigen zeigen“.
 2. Du stehst irgendwo im Trainingsgebiet (Pfeil = Fahrtrichtung). Oben steht nur der **Name der Zielstraße**.
-3. An jeder Kreuzung/Einmündung mit mehreren erlaubten Richtungen wählst du die Richtung (von links nach rechts sortiert, z. B. „↰ links“, „↑ geradeaus“). Die Fahrt läuft dann automatisch bis zur nächsten Entscheidung weiter; die Karte folgt in Fahrtrichtung.
+3. An jeder Kreuzung/Einmündung wählst du die Richtung (von links nach rechts sortiert, z. B. „← links“, „↑ geradeaus“). Angeboten wird **jede Straße, die dort tatsächlich abgeht** – auch wenn sie laut Kartendaten eine Einbahnstraße in Gegenrichtung ist oder ein Abbiegeverbot gilt. Solche Richtungen sind gestrichelt umrandet und mit **⚠** markiert („laut Karte Einbahnstraße“ bzw. „Abbiegeverbot“); du kannst sie trotzdem wählen. **Wenden** steht unten in der Leiste immer zur Wahl (mit ⚠, wenn es laut Karte nicht erlaubt ist). Ausnahme: Auf den baulich getrennten Fahrbahnen von Autobahn und Schnellstraße (inkl. Auf- und Abfahrten) gibt es keine Fahrt gegen die Richtung und kein Wenden. Die Fahrt läuft automatisch bis zur nächsten Entscheidung weiter; die Karte folgt in Fahrtrichtung.
+   * Mit **„Luftbild“/„Karte“** oben links schaltest du zwischen Luftbild (mit eingezeichnetem Straßennetz) und Karte um – wie in den anderen Simulationen.
 4. **„Sonstiges“:**
    * *Geradeaus bis …* – Straßenname eintippen (mit Vorschlägen): Du fährst geradeaus, bis diese Straße kreuzt. Geht das nicht (Straße liegt nicht auf dem geraden Weg, Sackgasse, Abbiegen nötig), steht dort, warum.
-   * *Über n Kreuzungen geradeaus*, *Wenden* (nur wo erlaubt), *Zurück zur vorherigen Straße*.
+   * *Über n Kreuzungen geradeaus*, *Zurück zur vorherigen Straße*.
    * Tipps: *Richtung zum Ziel* (Himmelsrichtung und Luftlinie) oder *Beste Richtung* (markiert die beste Option) – zählen als Hilfe.
    * *Rückgängig* nimmt die letzte Entscheidung zurück; *Aufgeben* zeigt den restlichen Weg.
-5. Ergebnis: Ziel erreicht, gefahrene Strecke im Vergleich zur kürzesten erlaubten Strecke (Einbahnstraßen, Abbiegeverbote, kein Wenden), richtige/falsche Entscheidungen, Rückgängig und Hilfen. Eine Entscheidung gilt als richtig, wenn sie den Weg nicht nennenswert verlängert. Auf der Karte: idealer Weg grün gestrichelt, Zielstraße rot.
+5. Ergebnis: Ziel erreicht, gefahrene Strecke im Vergleich zur kürzesten erlaubten Strecke (Einbahnstraßen, Abbiegeverbote, kein Wenden), richtige/falsche Entscheidungen, Rückgängig und Hilfen. Eine Entscheidung gilt als richtig, wenn sie den Weg nicht nennenswert verlängert. Übergangene Kartenregeln (⚠) werden gezählt und aufgelistet, **aber nicht als Fehler gewertet** – die Entscheidung wird wie jede andere nach der Strecke beurteilt; eine Abkürzung kann die Punktzahl nicht über 100 % heben. Auf der Karte: idealer Weg grün gestrichelt, Zielstraße rot.
 6. Eine laufende Navigation wird gespeichert und nach dem Neuladen fortgesetzt. Die Gesamtstatistik steht auf der Karte der Stufe.
 
 ## Karte: Gesten und Ausrichtung

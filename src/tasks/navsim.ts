@@ -3,6 +3,11 @@
  * Entscheidungsstelle (Kreuzung/Einmündung mit mehreren befahrbaren Möglichkeiten). Kurven,
  * Zufahrten und Stellen ohne Wahl werden automatisch durchfahren.
  *
+ * Angeboten wird jede tatsächlich vorhandene Weiterfahrt – auch gegen eine Einbahnstraße oder ein
+ * Abbiegeverbot laut Kartendaten. Solche Möglichkeiten tragen `rule`, bleiben aber wählbar (die
+ * Kartendaten können falsch oder veraltet sein). Ausnahme: getrennte Fahrbahnen von Autobahn und
+ * Schnellstraße (Leitplanke) – dort gibt es keine Geisterfahrt und kein Wenden.
+ *
  * Reine Logik ohne UI – der Zustand ist serialisierbar (Fortsetzen nach Neuladen) und testbar.
  */
 import type { Dataset, Edge } from '../data/dataset';
@@ -15,6 +20,8 @@ import { theStreet } from '../data/grammar';
 import { pickSimStart, type SimStart } from './routeTasks';
 
 export type NavTurn = 'scharf links' | 'links' | 'halb links' | 'geradeaus' | 'halb rechts' | 'rechts' | 'scharf rechts' | 'wenden';
+/** Laut Kartendaten nicht erlaubt: gegen die Einbahnstraße, Abbiegeverbot, Wenden verboten */
+export type NavRule = 'einbahn' | 'abbiegeverbot' | 'wendeverbot';
 
 export interface NavTask {
   /** erster Schritt: Der Pfeil startet am Anfang dieser Kante */
@@ -35,6 +42,8 @@ export interface NavOption {
   name: string;
   /** Strecke bis zum Ziel über diese Möglichkeit (Infinity = Ziel nicht erreichbar) */
   value: number;
+  /** Verstößt gegen eine Regel der Kartendaten – trotzdem wählbar */
+  rule?: NavRule;
 }
 
 export interface NavDecision {
@@ -46,6 +55,8 @@ export interface NavDecision {
   /** Umweg gegenüber der besten Möglichkeit (Meter) */
   detour: number;
   best: string;
+  /** Kartenregel, die mit dieser Entscheidung übergangen wurde (ältere Stände: fehlt) */
+  rule?: NavRule;
 }
 
 export interface NavSnapshot {
@@ -124,6 +135,36 @@ export function canTurnAround(ds: Dataset, cur: Step): boolean {
   return canTraverse(e, !cur.forward, 'car-dist');
 }
 
+const oneway = (e: Edge) => !canTraverse(e, true, 'car-dist') || !canTraverse(e, false, 'car-dist');
+/** Getrennte Richtungsfahrbahn von Autobahn/Schnellstraße (inkl. Auf- und Abfahrten): baulich nur in Fahrtrichtung */
+export const separatedCarriageway = (e: Edge) => /^motorway/.test(e.cls) || (/^trunk/.test(e.cls) && oneway(e));
+
+/** Welche Kartenregel verletzt die Weiterfahrt von `cur` nach `nx`? (undefined = erlaubt) */
+export function ruleOf(ds: Dataset, cur: Step, nx: Step): NavRule | undefined {
+  if (!canTraverse(ds.edges[nx.edge], nx.forward, 'car-dist')) return 'einbahn';
+  if (nx.edge === cur.edge && nx.forward !== cur.forward) return canTurnAround(ds, cur) ? undefined : 'wendeverbot';
+  if (!ds.turnAllowed(cur.edge, endNode(ds, cur), nx.edge)) return 'abbiegeverbot';
+  return undefined;
+}
+
+/** Erste Kartenregel, die eine Folge von Schritten ab `from` verletzt */
+export function moveRule(ds: Dataset, from: Step, steps: Step[]): NavRule | undefined {
+  let prev = from;
+  for (const st of steps) {
+    const r = ruleOf(ds, prev, st);
+    if (r) return r;
+    prev = st;
+  }
+  return undefined;
+}
+
+/** Kurztext zu einer übergangenen Regel */
+export function ruleText(rule: NavRule, roundabout = false): string {
+  if (rule === 'einbahn') return roundabout ? 'Kreisverkehr – laut Karte nur in Fahrtrichtung' : 'laut Karte Einbahnstraße';
+  if (rule === 'abbiegeverbot') return 'laut Karte Abbiegeverbot';
+  return 'laut Karte Wenden nicht erlaubt';
+}
+
 /**
  * Mögliche Weiterfahrten am Ende von `cur` (ohne Winkel): befahrbar, Abbiegeregeln beachtet, kein Wenden.
  * Zufahrten und kurze unbenannte Stummel zählen nur, wenn es sonst nichts gibt.
@@ -137,6 +178,26 @@ export function movesFrom(ds: Dataset, cur: Step): Step[] {
     const e = ds.edges[eid];
     const forward = e.from === v;
     if (!navDrivable(e) || !canTraverse(e, forward, 'car-dist') || !ds.turnAllowed(cur.edge, v, eid)) continue;
+    const st = { edge: eid, forward };
+    all.push(st);
+    if (isRelevantBranch(ds, e) || LINK.test(e.cls)) main.push(st);
+  }
+  return main.length ? main : all;
+}
+
+/**
+ * Alle tatsächlich vorhandenen Weiterfahrten am Ende von `cur` – ohne Rücksicht auf Einbahnstraßen
+ * und Abbiegeverbote (außer auf getrennten Fahrbahnen von Autobahn/Schnellstraße), ohne Wenden.
+ */
+export function physicalMovesFrom(ds: Dataset, cur: Step): Step[] {
+  const v = endNode(ds, cur);
+  const all: Step[] = [];
+  const main: Step[] = [];
+  for (const eid of ds.adj[v]) {
+    if (eid === cur.edge) continue;
+    const e = ds.edges[eid];
+    const forward = e.from === v;
+    if (!navDrivable(e) || (separatedCarriageway(e) && !canTraverse(e, forward, 'car-dist'))) continue;
     const st = { edge: eid, forward };
     all.push(st);
     if (isRelevantBranch(ds, e) || LINK.test(e.cls)) main.push(st);
@@ -235,31 +296,55 @@ export function distanceToTarget(ds: Dataset, target: number): Float64Array {
 
 // ------------------------------------------------------------------------------------- Möglichkeiten
 
-/** Befahrbare Weiterfahrten am Ende von `cur` (ohne Wenden), von links nach rechts sortiert */
-export function optionsAt(ds: Dataset, cur: Step, dist?: Float64Array): NavOption[] {
+/**
+ * Alle Weiterfahrten am Ende von `cur` (ohne Wenden), von links nach rechts sortiert. Erlaubte und
+ * laut Kartendaten verbotene (mit `rule`) – der Nutzer darf Kartenregeln übergehen.
+ */
+export function optionsAt(ds: Dataset, cur: Step, dist?: Float64Array, targets?: Set<number>): NavOption[] {
   const inH = inHeading(ds, cur);
-  return movesFrom(ds, cur)
-    .map((step) => {
+  const legal = movesFrom(ds, cur);
+  const ok = new Set(legal.map(sid));
+  const moves = [...legal, ...physicalMovesFrom(ds, cur).filter((m) => !ok.has(sid(m)))];
+  return moves
+    .map((step): NavOption => {
       const angle = norm(outHeading(ds, step) - inH);
       const e = ds.edges[step.edge];
-      return { step, angle, turn: turnName(angle), name: ds.edgeName(e), value: dist ? e.len + dist[sid(step)] : NaN };
+      const rule = ok.has(sid(step)) ? undefined : ruleOf(ds, cur, step);
+      return { step, angle, turn: turnName(angle), name: ds.edgeName(e), value: dist ? e.len + bestRemaining(ds, step, dist, targets) : NaN, ...(rule ? { rule } : {}) };
     })
     .sort((a, b) => a.angle - b.angle);
 }
 
-/** Möglichkeit „Wenden“ an der aktuellen Stelle */
-export function turnAroundOption(ds: Dataset, cur: Step, dist?: Float64Array): NavOption | null {
-  if (!canTurnAround(ds, cur)) return null;
-  const step = reverse(cur);
+/**
+ * Möglichkeit „Wenden“ an der aktuellen Stelle – immer, außer auf getrennten Fahrbahnen von
+ * Autobahn/Schnellstraße. Ist Wenden laut Kartendaten nicht erlaubt, trägt sie `rule`.
+ */
+export function turnAroundOption(ds: Dataset, cur: Step, dist?: Float64Array, targets?: Set<number>): NavOption | null {
   const e = ds.edges[cur.edge];
-  return { step, angle: 180, turn: 'wenden', name: ds.edgeName(e), value: dist ? e.len + dist[sid(step)] : NaN };
+  if (separatedCarriageway(e)) return null;
+  const step = reverse(cur);
+  const rule = ruleOf(ds, cur, step);
+  return { step, angle: 180, turn: 'wenden', name: ds.edgeName(e), value: dist ? e.len + bestRemaining(ds, step, dist, targets) : NaN, ...(rule ? { rule } : {}) };
 }
 
-/** Beste Restentfernung vom aktuellen Zustand aus */
-export function bestRemaining(ds: Dataset, cur: Step, dist: Float64Array, targets: Set<number>): number {
-  if (targets.has(endNode(ds, cur))) return 0;
-  return dist[sid(cur)];
+/**
+ * Beste Restentfernung vom aktuellen Zustand aus. Steht man nach einer übergangenen Regel in einem
+ * laut Karte verbotenen Zustand (gegen die Einbahnstraße), zählt die beste Fortsetzung ab hier.
+ */
+export function bestRemaining(ds: Dataset, cur: Step, dist: Float64Array, targets?: Set<number>): number {
+  if (targets?.has(endNode(ds, cur))) return 0;
+  const d = dist[sid(cur)];
+  if (Number.isFinite(d)) return d;
+  let best = Infinity;
+  for (const m of [...movesFrom(ds, cur), ...physicalMovesFrom(ds, cur), reverse(cur)]) {
+    const r = dist[sid(m)];
+    if (Number.isFinite(r)) best = Math.min(best, ds.edges[m.edge].len + r);
+  }
+  return best;
 }
+
+/** Eine Möglichkeit ist nur die Gegenfahrbahn derselben Straße (getrennte Fahrbahnen) – kein Grund anzuhalten */
+const isTwinCarriageway = (o: NavOption, opts: NavOption[]) => !!o.rule && !!o.name && opts.some((l) => !l.rule && l.name === o.name && Math.abs(norm(l.angle - o.angle)) < 45);
 
 // ------------------------------------------------------------------------------------- Fahren
 
@@ -278,8 +363,13 @@ export function driveFrom(ds: Dataset, first: Step, targets: Set<number>, maxSte
     if (targets.has(v)) return { steps, stop: 'ziel' };
     const opts = optionsAt(ds, cur);
     if (!opts.length) return { steps, stop: 'sackgasse' };
-    if (opts.length > 1) return { steps, stop: 'entscheidung' };
-    const nx = opts[0].step;
+    const relevant = opts.filter((o) => !isTwinCarriageway(o, opts));
+    if (relevant.length > 1) return { steps, stop: 'entscheidung' };
+    const only = relevant[0];
+    // Einzige Weiterfahrt verstößt gegen eine Kartenregel: der Nutzer entscheidet selbst –
+    // außer man fährt ohnehin schon gegen die Einbahnstraße und es geht nur so weiter
+    if (only.rule && !(only.rule === 'einbahn' && !canTraverse(ds.edges[cur.edge], cur.forward, 'car-dist'))) return { steps, stop: 'entscheidung' };
+    const nx = only.step;
     if (seen.has(nx.edge)) return { steps, stop: 'entscheidung' }; // Schleife: lieber anhalten
     seen.add(nx.edge);
     steps.push(nx);
@@ -291,11 +381,14 @@ export function driveFrom(ds: Dataset, first: Step, targets: Set<number>, maxSte
 /** Geradeaus-Möglichkeit an einer Kreuzung: kleiner Winkel, gleiche Straße bevorzugt */
 export function straightOption(ds: Dataset, cur: Step): NavOption | null {
   const name = ds.edgeName(ds.edges[cur.edge]);
-  const cand = optionsAt(ds, cur).filter((o) => Math.abs(o.angle) < 35 || (o.name === name && name !== '' && Math.abs(o.angle) < 50));
+  const opts = optionsAt(ds, cur);
+  let cand = opts.filter((o) => Math.abs(o.angle) < 35 || (o.name === name && name !== '' && Math.abs(o.angle) < 50));
+  // erlaubte Weiterfahrt bevorzugen; die Gegenfahrbahn derselben Straße ist kein „geradeaus“
+  if (cand.some((o) => !o.rule)) cand = cand.filter((o) => !isTwinCarriageway(o, opts));
   if (!cand.length) return null;
-  cand.sort((a, b) => Number(b.name === name) - Number(a.name === name) || Math.abs(a.angle) - Math.abs(b.angle));
-  // zwei fast gleich gerade Möglichkeiten ohne Namensbezug: nicht eindeutig
-  if (cand.length > 1 && cand[0].name !== name && Math.abs(Math.abs(cand[0].angle) - Math.abs(cand[1].angle)) < 10) return null;
+  cand.sort((a, b) => Number(!!a.rule) - Number(!!b.rule) || Number(b.name === name) - Number(a.name === name) || Math.abs(a.angle) - Math.abs(b.angle));
+  // zwei fast gleich gerade (gleich erlaubte) Möglichkeiten ohne Namensbezug: nicht eindeutig
+  if (cand.length > 1 && cand[0].name !== name && !cand[0].rule === !cand[1].rule && Math.abs(Math.abs(cand[0].angle) - Math.abs(cand[1].angle)) < 10) return null;
   return cand[0];
 }
 
@@ -459,16 +552,20 @@ export function applyMove(
 ): { state: NavState; added: Step[]; decision: NavDecision } {
   const node = endNode(ds, state.cur);
   const before = bestRemaining(ds, state.cur, dist, targets);
-  const all = optionsAt(ds, state.cur, dist);
-  const ta = turnAroundOption(ds, state.cur, dist);
-  const bestOpt = [...all, ...(all.length ? [] : ta ? [ta] : [])].sort((a, b) => a.value - b.value)[0];
+  const all = optionsAt(ds, state.cur, dist, targets);
+  const ta = turnAroundOption(ds, state.cur, dist, targets);
+  // Empfehlung nur unter erlaubten Möglichkeiten (Wenden nur, wenn es sonst nicht weitergeht)
+  const legal = all.filter((o) => !o.rule);
+  const pool = legal.length ? legal : ta && !ta.rule ? [ta] : [...all, ...(ta ? [ta] : [])];
+  const bestOpt = pool.sort((a, b) => a.value - b.value)[0];
   const added = move.steps;
   const last = added[added.length - 1];
   const driven = pathLength(ds, added);
   const after = bestRemaining(ds, last, dist, targets);
   const detour = Number.isFinite(before) ? Math.max(0, driven + after - before) : 0;
   const ok = Number.isFinite(after) && detour <= detourTolerance(before);
-  const decision: NavDecision = { node, kind: move.kind, label: move.label, ok, detour: Number.isFinite(detour) ? Math.round(detour) : 99999, best: bestOpt ? optionLabel(bestOpt) : '' };
+  const rule = moveRule(ds, state.cur, added);
+  const decision: NavDecision = { node, kind: move.kind, label: move.label, ok, detour: Number.isFinite(detour) ? Math.round(detour) : 99999, best: bestOpt ? optionLabel(bestOpt) : '', ...(rule ? { rule } : {}) };
   const reached = targets.has(endNode(ds, last));
   return {
     state: {
@@ -547,6 +644,8 @@ export interface NavSummary {
   len: number;
   optimal: number;
   score: number;
+  /** Entscheidungen, mit denen eine Kartenregel übergangen wurde (zählen nicht als Fehler) */
+  overrides: number;
 }
 
 export function navSummary(task: NavTask, s: NavState): NavSummary {
@@ -565,6 +664,7 @@ export function navSummary(task: NavTask, s: NavState): NavSummary {
     len: Math.round(s.len),
     optimal: Math.round(task.optimal),
     score: Math.round(eff * (1 - penalty) * 1000) / 1000,
+    overrides: s.decisions.filter((d) => d.rule).length,
   };
 }
 

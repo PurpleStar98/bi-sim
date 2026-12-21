@@ -768,8 +768,13 @@ html, body { overscroll-behavior-y: none; }
 .nav-opt { display: flex; align-items: center; justify-content: flex-start; gap: 8px; text-align: left; min-height: 50px; }
 .nav-opt .nav-arrow { font-size: 1.5rem; line-height: 1; flex: 0 0 auto; width: 1.4em; text-align: center; }
 .nav-opt.best { border-color: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 35%, transparent); font-weight: 600; }
+.nav-opt-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.nav-opt .nav-rule { color: var(--warn); font-size: 0.74rem; font-weight: 500; line-height: 1.2; }
+.nav-opt.rule { border-style: dashed; border-color: var(--warn); }
+.nav-tools .nav-turn.rule { border-style: dashed; border-color: var(--warn); }
+.nav-rule-hint { margin: 0; }
 .nav-tools { display: flex; gap: 6px; }
-.nav-tools .btn { flex: 1; }
+.nav-tools .btn { flex: 1; min-width: 0; padding: 0 8px; white-space: nowrap; }
 .nav-msg { border-radius: 8px; padding: 6px 10px; font-size: 0.92rem; background: var(--surface-2); border-left: 4px solid var(--ok); }
 .nav-msg.bad { border-left-color: var(--bad); }
 .nav-hint { color: var(--text-2); }
