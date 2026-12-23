@@ -7,7 +7,7 @@ import { useSessionLog } from '../learning/session';
 import { MapView, type MapHandle } from '../map/MapView';
 import { describeRoute, evaluateRoute, formatDuration, type RouteFeedback } from '../routing/evaluate';
 import { pathGeometry, shortestPath } from '../routing/graph';
-import { tipsRoute } from '../learning/tips';
+import { applyTips, tipDetail, tipsRoute } from '../learning/tips';
 import { useSettings } from '../settings/settings';
 import { makeTipsCtl, TipButton, TipList } from '../components/Tips';
 import { useAnswerKey, useStepState } from '../components/StepMemory';
@@ -15,6 +15,8 @@ import { routeFromSequence, type SequenceResult } from '../routing/sequence';
 import type { RouteTask } from '../tasks/routeTasks';
 import { NameInput } from '../components/NameInput';
 import { Hint } from '../components/ui';
+import { InfoPanel } from '../components/InfoPanel';
+import { placeStreets, StartNote, StreetCluesPanel, useStreetClues } from '../components/StreetClues';
 
 const REF_COLORS = ['#1c7ed6', '#7048e8', '#0ca678'];
 
@@ -59,6 +61,9 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
   };
 
   const tips = makeTipsCtl(tipList, tipsN, setTipsN, checked);
+  const clueStreets = useMemo(() => [...placeStreets(ds, task.target, 'Ziel'), ...placeStreets(ds, task.start, 'Start')], [ds, task]);
+  const clues = useStreetClues(ds, clueStreets);
+  const helps = [...tips.used, ...clues.used];
   const check = async () => {
     setChecked(true);
     const seqRes = routeFromSequence(ds, seq, task.start.node, task.target.node);
@@ -70,14 +75,14 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
     }
     if (seqRes.breaks.length && score !== null) score = Math.min(score, 0.4);
     const raw = score;
-    if (score !== null) score = tips.apply(score);
+    if (score !== null) score = applyTips(score, helps);
     const ms = performance.now() - t0.current;
     if (score !== null) {
       const ids = seq.map((n) => ds.byStreetName.get(n)?.[0]?.id).filter((x): x is string => !!x);
       persistAnswer({
         id: `route:${task.id}`, kind: 'route', ref: task.id, label: `${task.start.label} → ${task.target.label}`, module: 'route', score, ms, slowMs: 300000, dedupeKey: answerKey('mental'),
         errorType: seqRes.breaks.length || seqRes.coverage < 0.6 ? 'zusammenhang' : fb?.turnIssues.length || fb?.onewayViolations.length ? 'route-unfahrbar' : 'umweg',
-        detail: { input: 'mental', sequence: seq, coverage: seqRes.coverage, ...(startStreet ? { startStreet, startStreetKept: prefilled } : {}), ...tips.detail(raw ?? 0) }, streets: ids,
+        detail: { input: 'mental', sequence: seq, coverage: seqRes.coverage, ...(startStreet ? { startStreet, startStreetKept: prefilled } : {}), ...tipDetail(raw ?? 0, helps) }, streets: ids,
       });
       session.log(score, ms);
       session.finish().catch((e) => logError('Trainingseinheit speichern', e, { silent: true }));
@@ -114,11 +119,20 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
   if (!result)
     return (
       <div className={`trainer mental ${embedded ? 'embedded' : ''}`} data-testid="mental-route">
-        <div className="task-bar">
-          <div className="task-meta">
-            <span className="pill">Route im Kopf</span>
-            <span className="muted small">Luftlinie {formatDistance(task.straight)}</span>
-          </div>
+        <InfoPanel
+          id="aufgabe"
+          title="Route"
+          summary={`${task.start.label} → ${task.target.label}`}
+          className="task-bar"
+          head={
+            <div className="task-meta">
+              <span className="pill">Route im Kopf</span>
+              <span className="muted small">Luftlinie {formatDistance(task.straight)}</span>
+              <span className="grow" />
+              <TipButton ctl={tips} />
+            </div>
+          }
+        >
           <div className="route-ends">
             <div>
               <span className="dot" style={{ background: '#2f9e44' }} /> <strong>{task.start.label}</strong>
@@ -126,6 +140,7 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
             <div>
               <span className="dot" style={{ background: '#e03131' }} /> <strong>{task.target.label}</strong>
             </div>
+            <StartNote ds={ds} start={task.start} />
           </div>
           <Hint>Keine Karte: Über welche Straßen fährst du? Gib sie in Fahrreihenfolge ein (erste Straße = die, auf der du losfährst).</Hint>
           {prefilled && (
@@ -133,11 +148,9 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
               Startstraße „{startStreet}“ vom Startpunkt vorausgefüllt – mit ✕ entfernen, falls du anders losfährst.
             </div>
           )}
-          <div className="row">
-            <TipButton ctl={tips} />
-          </div>
           <TipList ctl={tips} />
-        </div>
+          <StreetCluesPanel ctl={clues} note="Jeder Hinweis zählt als kleine Hilfe (−3 %)." />
+        </InfoPanel>
         <div className="mental-body">
           <ol className="seq-list" data-testid="seq-list">
             {seq.map((n, i) => (
@@ -171,21 +184,44 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
     );
 
   const { seqRes, fb, score } = result;
+  const verdict = !seqRes.path ? 'Keine Route möglich' : (fb?.verdict ?? 'Ausgewertet');
   return (
     <div className={`trainer ${embedded ? 'embedded' : ''}`}>
-      <div className="task-bar">
-        <div className="task-q">
-          {task.start.label} → {task.target.label}
-        </div>
-      </div>
+      <InfoPanel
+        id="aufgabe"
+        title="Route"
+        summary={`${task.start.label} → ${task.target.label}`}
+        className="task-bar"
+        head={
+          <div className="task-q">
+            {task.start.label} → {task.target.label}
+          </div>
+        }
+      />
       <MapView ds={ds} onReady={setHandle} className="trainer-map" />
-      <div className={`sheet tone-${score === null ? 'neutral' : score >= 0.7 ? 'ok' : score >= 0.45 ? 'warn' : 'bad'}`} data-testid="mental-feedback">
-        <div className="sheet-head">
-          <strong>{!seqRes.path ? 'Keine Route möglich' : fb?.verdict ?? 'Ausgewertet'}</strong>
-          {score !== null && <span>{Math.round(score * 100)} %</span>}
-        </div>
+      <InfoPanel
+        id="loesung"
+        title="Lösung"
+        summary={`${verdict}${score !== null ? ` · ${Math.round(score * 100)} %` : ''}`}
+        className={`sheet tone-${score === null ? 'neutral' : score >= 0.7 ? 'ok' : score >= 0.45 ? 'warn' : 'bad'}`}
+        testId="mental-feedback"
+        head={
+          <div className="sheet-head">
+            <strong>{verdict}</strong>
+            {score !== null && <span>{Math.round(score * 100)} %</span>}
+          </div>
+        }
+        footer={
+          onDone && (
+            <button type="button" className="btn primary block" onClick={() => onDone(score)} data-testid="mental-done">
+              Weiter
+            </button>
+          )
+        }
+      >
         <ul className="feedback-list">
           <li>Deine Folge: {seq.join(' → ')}</li>
+          {clues.used.length > 0 && <li className="muted small">Mit {clues.used.length} Lagehinweis{clues.used.length === 1 ? '' : 'en'} (je −3 %).</li>}
           {seqRes.unknown.length > 0 && <li className="note">Unbekannte Namen: {seqRes.unknown.join(', ')}</li>}
           {seqRes.breaks.map(([a, b]) => (
             <li key={a + b} className="note">
@@ -213,12 +249,7 @@ export function MentalRouteRunner({ ds, task, onDone, embedded, suggestions = tr
             </li>
           ))}
         </ul>
-        {onDone && (
-          <button type="button" className="btn primary block" onClick={() => onDone(score)} data-testid="mental-done">
-            Weiter
-          </button>
-        )}
-      </div>
+      </InfoPanel>
     </div>
   );
 }

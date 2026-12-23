@@ -12,6 +12,7 @@ import { drawNameComparison, drawTips } from '../map/overlays';
 import { useOrientation } from '../map/useOrientation';
 import { errorTypeFor, scoreMulti, TASK_LABEL, type NetworkTask } from '../tasks/networkTasks';
 import { useSettings } from '../settings/settings';
+import { InfoPanel } from '../components/InfoPanel';
 import { Hint, OrientationBar } from '../components/ui';
 import { NextButton } from '../components/NextButton';
 import { NameInput } from '../components/NameInput';
@@ -349,17 +350,25 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
   const answeredCount = status.filter((s) => s !== 'open').length;
   const showChoiceSel = mode === 'ende' ? entry.chosen : pendingChoice;
   const multiFeedback = new Set(entry.multi ?? []);
+  const verdict = res ? (res.giveUp ? (res.giveUp === 'unbekannt' ? (entry.marked ? 'Als unbekannt markiert – das ist die Lösung' : 'Unbekannt – das ist die Lösung') : 'Nicht abrufbar – das ist die Lösung') : res.score >= 0.99 ? 'Richtig' : res.score >= 0.4 ? 'Teilweise richtig' : 'Leider falsch') : '';
   return (
     <div className={`trainer ${embedded ? 'embedded' : ''}`}>
-      <div className="task-bar">
-        <div className="task-meta">
-          <span className="pill">
-            {idx + 1} / {series.n}
-          </span>
-          <span className="muted small">{TASK_LABEL[task.type]}</span>
-          <span className="grow" />
-          {!locked && <TipButton ctl={tips} onLongPress={markUnknown} />}
-        </div>
+      <InfoPanel
+        id="aufgabe"
+        title={`${idx + 1}/${series.n}`}
+        summary={task.question}
+        className="task-bar"
+        head={
+          <div className="task-meta">
+            <span className="pill">
+              {idx + 1} / {series.n}
+            </span>
+            <span className="muted small">{TASK_LABEL[task.type]}</span>
+            <span className="grow" />
+            {!locked && <TipButton ctl={tips} onLongPress={markUnknown} />}
+          </div>
+        }
+      >
         <SubtaskNav count={series.n} current={idx} frontier={series.frontier} status={status} onGo={series.go} />
         <div className="task-q" data-testid="net-question">
           {task.question}
@@ -368,7 +377,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
         {task.hint && !res && <Hint>{task.hint}</Hint>}
         {mode === 'ende' && !series.evaluated && <div className="task-hint">Auswertung am Ende · {answeredCount}/{series.n} beantwortet – Antworten bis dahin änderbar.</div>}
         <TipList ctl={tips} />
-      </div>
+      </InfoPanel>
       <MapView ds={ds} onReady={setHandle} onClick={onTap} allowRotate={orient.allowRotate} className="trainer-map" imagery={imagery} showDistricts={!imagery} streetLabels={res ? undefined : labels}>
         <OrientationBar imagery={imagery} onImagery={(v) => { setImagery(v); update({ imagery: v }); }} />
       </MapView>
@@ -443,9 +452,15 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
         </div>
       )}
       {res && (
-        <div className={`sheet tone-${res.score >= 0.75 ? 'ok' : res.score >= 0.4 ? 'warn' : 'bad'}`} data-testid="net-feedback">
+        <InfoPanel
+          id="loesung"
+          title="Lösung"
+          summary={verdict}
+          className={`sheet tone-${res.score >= 0.75 ? 'ok' : res.score >= 0.4 ? 'warn' : 'bad'}`}
+          testId="net-feedback"
+          head={
           <div className="sheet-head">
-            <strong>{res.giveUp ? (res.giveUp === 'unbekannt' ? (entry.marked ? 'Als unbekannt markiert – das ist die Lösung' : 'Unbekannt – das ist die Lösung') : 'Nicht abrufbar – das ist die Lösung') : res.score >= 0.99 ? 'Richtig' : res.score >= 0.4 ? 'Teilweise richtig' : 'Leider falsch'}</strong>
+            <strong>{verdict}</strong>
             {res.dist !== undefined && <span>{formatDistance(res.dist)} entfernt</span>}
             {res.nameResults && (
               <span>
@@ -453,6 +468,17 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
               </span>
             )}
           </div>
+          }
+          footer={
+            reviewing ? (
+              <button type="button" className="btn primary block" onClick={() => series.go(series.frontier)} data-testid="net-current">
+                Zur aktuellen Aufgabe ({series.frontier + 1})
+              </button>
+            ) : (
+              <NextButton key={idx} onNext={next} label={series.isLast ? 'Auswertung' : 'Nächste Aufgabe'} testId="net-next" auto={mode === 'sofort'} />
+            )
+          }
+        >
           {task.mode === 'choice' && (
             <p>
               Richtig: <strong>{task.options.find((o) => o.correct)?.label}</strong>
@@ -489,14 +515,7 @@ export function NetworkRunner({ ds, tasks, onDone, embedded, area }: Props) {
             </p>
           )}
           <p className="muted">{task.explain}</p>
-          {reviewing ? (
-            <button type="button" className="btn primary block" onClick={() => series.go(series.frontier)} data-testid="net-current">
-              Zur aktuellen Aufgabe ({series.frontier + 1})
-            </button>
-          ) : (
-            <NextButton key={idx} onNext={next} label={series.isLast ? 'Auswertung' : 'Nächste Aufgabe'} testId="net-next" auto={mode === 'sofort'} />
-          )}
-        </div>
+        </InfoPanel>
       )}
     </div>
   );

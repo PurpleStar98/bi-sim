@@ -295,6 +295,9 @@ details summary { cursor: pointer; color: var(--accent); }
 .map-label.tone-info { border-color: var(--accent); color: var(--accent); }
 .map-arrow { pointer-events: none; }
 .maplibregl-ctrl-group button { width: 36px !important; height: 36px !important; }
+/* Nordpfeil: „N“ und rote Spitze = Norden. MapLibre dreht das Symbol mit −Kartendrehung, es zeigt also immer nach geografisch Nord. */
+.maplibregl-ctrl-group button.maplibregl-ctrl-compass { height: 48px !important; }
+.map-wrap .maplibregl-ctrl button.maplibregl-ctrl-compass .maplibregl-ctrl-icon { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 48'%3E%3Cpath d='M15.2 11V1.6h2.3l4.9 6V1.6h2.4V11h-2.2l-5-6.1V11z' fill='%231b1f24'/%3E%3Cpath d='M20 13 13 31h7z' fill='%23e03131'/%3E%3Cpath d='M20 13 27 31h-7z' fill='%23a51111'/%3E%3Cpath d='M13 31 20 47V31z' fill='%23fff'/%3E%3Cpath d='M27 31 20 47V31z' fill='%23adb5bd'/%3E%3Cpath d='M20 13 27 31 20 47 13 31z' fill='none' stroke='%231b1f24' stroke-width='1.1' stroke-linejoin='round'/%3E%3C/svg%3E") center / 32px 38.4px no-repeat; }
 
 /* Stadtbezirks-Detail */
 .district-detail { display: grid; gap: 14px; grid-template-columns: 1fr; }
@@ -370,7 +373,6 @@ details summary { cursor: pointer; color: var(--accent); }
 .text-stage { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .drive-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; font-size: 1.05rem; }
 .drive-log { margin: 0; padding-left: 1.2rem; color: var(--text-2); font-size: 0.9rem; }
-.compass-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .stage-list { display: flex; flex-direction: column; gap: 10px; }
 .stage-card { display: flex; gap: 12px; align-items: flex-start; text-align: left; width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; color: var(--text); font: inherit; cursor: pointer; }
 .stage-card.locked { opacity: 0.6; }
@@ -392,7 +394,6 @@ details summary { cursor: pointer; color: var(--accent); }
 .btn.choice.pending { border-color: var(--accent); background: var(--accent-soft); font-weight: 700; box-shadow: 0 0 0 2px var(--accent) inset; }
 
 .match-info { flex: 1 1 100%; color: var(--text); background: var(--surface-2); border-radius: 8px; padding: 4px 8px; }
-.compass-sheet .compass-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 
 .undo-bar.inline { position: relative; left: auto; right: auto; bottom: auto; width: auto; grid-column: 1 / -1; order: -1; box-shadow: none; padding: 8px 10px; }
 .undo-bar.inline .btn { min-height: 38px; }
@@ -466,11 +467,6 @@ details summary { cursor: pointer; color: var(--accent); }
 .dont-know { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .small-btn { min-height: 40px; padding: 0 10px; font-size: 0.86rem; }
 .peek-bar .grow { min-width: 0; }
-
-/* Ergebnisfeld einklappen (mehr Karte) */
-.sheet-head .sheet-toggle { min-width: 34px; min-height: 30px; font-size: 1rem; margin-left: auto; }
-.sheet.collapsed .feedback-list, .sheet.collapsed > p { display: none; }
-.sheet.collapsed { max-height: none; }
 
 /* Vollbild (v0.8): der ganze Trainingsbereich – Frage, Karte, Antworten, Rückmeldung – füllt den Bildschirm.
    Es bleibt dasselbe Layout (Karte oben/links, Antworten darunter/rechts), nur ohne Navigation und Browserleisten. */
@@ -555,7 +551,7 @@ body.app-fullscreen .safety-banners { left: 8px; }
   .feedback-list { gap: 4px; font-size: 0.9rem; }
 }
 @media (max-width: 360px) {
-  .trainer > .choices:not(.compass-grid) { grid-template-columns: 1fr; }
+  .trainer > .choices { grid-template-columns: 1fr; }
 }
 
 /* Seitenleiste: PC und Handy quer */
@@ -660,13 +656,13 @@ body.app-fullscreen .safety-banners { left: 8px; }
 .trainer > .undo-bar:not(.inline) { flex: 0 0 auto; max-height: calc(100% - 190px); }
 .trainer > .choices.multi { max-height: calc(100% - 190px); }
 /* kompakte, gut lesbare Antwortfelder: zwei Spalten, lange Straßennamen brechen um */
-.trainer > .choices:not(.compass-grid) .choice { min-height: 44px; padding: 5px 8px; line-height: 1.15; hyphens: auto; overflow-wrap: anywhere; }
+.trainer > .choices .choice { min-height: 44px; padding: 5px 8px; line-height: 1.15; hyphens: auto; overflow-wrap: anywhere; }
 @media (max-width: 360px) {
-  .trainer > .choices:not(.compass-grid) { grid-template-columns: 1fr 1fr; }
-  .trainer > .choices:not(.compass-grid) .choice { font-size: 0.92rem; }
+  .trainer > .choices { grid-template-columns: 1fr 1fr; }
+  .trainer > .choices .choice { font-size: 0.92rem; }
 }
 @media (max-width: 300px) {
-  .trainer > .choices:not(.compass-grid) { grid-template-columns: 1fr; }
+  .trainer > .choices { grid-template-columns: 1fr; }
 }
 /* Handy quer: Navigationsleiste schmaler (nur Symbole), mehr Höhe für Karte und Antworten */
 @media (orientation: landscape) and (max-height: 560px) and (max-width: 1100px) {
@@ -688,24 +684,24 @@ body.app-fullscreen .safety-banners { left: 8px; }
   .trainer:has(> .map-wrap) > .choices.multi { max-height: none; overflow: visible; }
 }
 @media (orientation: landscape) and (max-height: 560px) {
-  .trainer:has(> .map-wrap) > .choices:not(.compass-grid) .choice { min-height: 40px; padding: 4px 8px; }
+  .trainer:has(> .map-wrap) > .choices .choice { min-height: 40px; padding: 4px 8px; }
   .trainer:has(> .map-wrap) .task-meta .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 }
 /* lange Antworttexte (z. B. „A / B / C“): einspaltig statt eng umbrochen */
-.trainer > .choices.xlong:not(.compass-grid) { grid-template-columns: 1fr; }
+.trainer > .choices.xlong { grid-template-columns: 1fr; }
 .trainer > .choices.long .choice, .trainer > .choices.xlong .choice { hyphens: manual; overflow-wrap: break-word; }
 @media (orientation: landscape) and (max-height: 560px) {
-  .trainer:has(> .map-wrap) > .choices.long:not(.compass-grid) { grid-template-columns: 1fr; }
+  .trainer:has(> .map-wrap) > .choices.long { grid-template-columns: 1fr; }
   /* Aufgabenleiste kompakt: Serien-Navigation (nur Pfeile) in der Kopfzeile, die Frage direkt darunter */
-  .trainer > .task-bar { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 6px; row-gap: 2px; }
-  .trainer > .task-bar > * { flex: 1 1 100%; min-width: 0; }
-  .trainer > .task-bar > .task-meta { flex: 1 1 0; }
-  .trainer > .task-bar > .subtask-nav { flex: 0 0 auto; }
+  .trainer > .task-bar > .ip-body { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 6px; row-gap: 2px; }
+  .trainer > .task-bar > .ip-body > * { flex: 1 1 100%; min-width: 0; }
+  .trainer > .task-bar > .ip-body > .subtask-nav { flex: 0 0 auto; }
+  .trainer > .task-bar > .ip-body > .subtask-nav + .task-q { flex: 1 1 0; }
   .trainer > .task-bar .sub-dots { display: none; }
 }
 /* Aufgabentyp in der Kopfzeile einzeilig (die Frage selbst steht darunter vollständig) */
-.trainer > .task-bar > .task-meta { min-width: 0; }
-.trainer > .task-bar > .task-meta > .muted { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trainer > .task-bar .task-meta { min-width: 0; }
+.trainer > .task-bar .task-meta > .muted { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 360px) { .daily-head > .daily-title { display: none; } }
 
 /* Nachbarstraßen */
@@ -764,18 +760,17 @@ html, body { overscroll-behavior-y: none; }
 .nav-card-opts { display: flex; flex-direction: column; gap: 6px; }
 .nav-totals { display: block; }
 .trainer > .nav-panel { display: flex; flex-direction: column; gap: 8px; }
-.nav-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 6px; }
-.nav-opt { display: flex; align-items: center; justify-content: flex-start; gap: 8px; text-align: left; min-height: 50px; }
-.nav-opt .nav-arrow { font-size: 1.5rem; line-height: 1; flex: 0 0 auto; width: 1.4em; text-align: center; }
-.nav-opt.best { border-color: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 35%, transparent); font-weight: 600; }
-.nav-opt-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.nav-opt .nav-rule { color: var(--warn); font-size: 0.74rem; font-weight: 500; line-height: 1.2; }
+.nav-opt { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; text-align: center; }
+.nav-opt-name { font-weight: 600; font-size: 0.86rem; line-height: 1.12; overflow-wrap: anywhere; hyphens: auto; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nav-opt-sub { color: var(--text-2); font-size: 0.72rem; line-height: 1.15; }
+.nav-opt.best { border-color: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 35%, transparent); }
+.nav-opt .nav-rule { color: var(--warn); font-weight: 600; }
 .nav-opt.rule { border-style: dashed; border-color: var(--warn); }
-.nav-tools .nav-turn.rule { border-style: dashed; border-color: var(--warn); }
+.nav-opt.nav-turn { background: var(--surface-2); }
 .nav-rule-hint { margin: 0; }
 .nav-tools { display: flex; gap: 6px; }
 .nav-tools .btn { flex: 1; min-width: 0; padding: 0 8px; white-space: nowrap; }
-.nav-msg { border-radius: 8px; padding: 6px 10px; font-size: 0.92rem; background: var(--surface-2); border-left: 4px solid var(--ok); }
+.nav-msg { border-radius: 8px; padding: 4px 4px 4px 10px; font-size: 0.92rem; background: var(--surface-2); border-left: 4px solid var(--ok); }
 .nav-msg.bad { border-left-color: var(--bad); }
 .nav-hint { color: var(--text-2); }
 .nav-menu { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; border-top: 1px solid var(--border); }
@@ -785,7 +780,6 @@ html, body { overscroll-behavior-y: none; }
 .nav-menu-row select { min-height: 40px; }
 .nav-menu-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
 .trainer.navsim > .nav-panel { --dock-max: 55%; }
-.trainer.navsim > .task-bar { flex: 0 0 auto; }
 
 /* Straße des Tages – Namensgeber, Details, Quellen (kompakt) */
 .street-of-day .sod-ety p { margin: 0; }
@@ -799,3 +793,55 @@ html, body { overscroll-behavior-y: none; }
 .sod-summary { line-height: 1.4; }
 .sod-sources { margin: 6px 0 0; }
 .sod-more a, .sod-sources a { color: var(--accent); }
+
+/* ==========================================================================
+   v0.9: Einklappbare Informationsbereiche (Aufgabe, Hinweise, Strecke, Lösung) – ein Baustein für alle Übungen.
+   Eingeklappt bleibt eine Leiste mit Überschrift und einzeiliger Kurzfassung; der Platz geht an die Karte.
+   ========================================================================== */
+.info-panel [hidden] { display: none !important; }
+.info-panel { display: flex; flex-direction: column; gap: 3px; }
+.ip-head { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.ip-full { flex: 1; min-width: 0; align-self: center; }
+.ip-full > .sheet-head { margin: 0; }
+.ip-title { font-weight: 600; }
+.ip-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ip-body > p { margin: 0 0 4px; }
+.ip-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 36px; padding: 0; color: var(--text-2); background: var(--surface-2); border-radius: 10px; }
+.ip-bar { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; padding: 0; cursor: pointer; }
+.ip-bar > strong { flex: none; font-size: 0.88rem; color: var(--text-2); }
+.ip-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.info-panel.is-collapsed { gap: 4px; }
+.trainer:has(> .map-wrap) > .task-bar.is-collapsed { min-height: 0; padding-top: 4px; padding-bottom: 4px; overflow: hidden; flex: 0 0 auto; }
+.trainer > .sheet.is-collapsed { padding-top: 4px; }
+/* Rückmeldung: Text scrollt, Kopfzeile und „Weiter“ bleiben stehen */
+.trainer > .sheet.info-panel > .ip-head { position: sticky; top: -10px; background: var(--surface); z-index: 1; padding: 2px 0; }
+.trainer > .sheet.info-panel > .ip-actions { position: sticky; bottom: calc(-1 * max(10px, env(safe-area-inset-bottom))); background: var(--surface); padding-top: 4px; }
+.nav-msg.info-panel .ip-toggle { min-height: 32px; }
+.nav-msg.info-panel .ip-body:empty { display: none; }
+
+/* v0.9: Richtungsfeld mit festen Plätzen – Norden oben, Osten rechts, Süden unten, Westen links */
+.compass-rose { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: minmax(44px, auto); gap: 5px; }
+.rose-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rose-cell > .btn { flex: 1; width: 100%; min-width: 0; min-height: 44px; padding: 3px 5px; }
+.rose-none { opacity: 0.45; background: var(--surface-2); border-style: dashed; color: var(--text-2); font-weight: 600; }
+.rose-center { display: flex; align-items: center; justify-content: center; }
+.rose-me { display: inline-flex; }
+
+/* v0.9: Lagehinweise zu unbekannten Straßen */
+.btn.clue-open { align-self: flex-start; min-height: 36px; padding: 0 10px; font-size: 0.86rem; gap: 6px; }
+.clue-panel { border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); padding: 4px 4px 6px 10px; }
+.clue-panel.is-collapsed { padding-bottom: 4px; }
+.clue-panel .ip-title { font-size: 0.92rem; }
+.clue-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; line-height: 1.3; }
+.clue-end { height: 1px; scroll-margin-bottom: 10px; }
+.btn.clue-next { min-height: 38px; font-size: 0.88rem; margin-right: 6px; white-space: normal; }
+.clue-streets { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.clue-street { flex: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 4px 10px; min-height: 34px; font: inherit; font-size: 0.82rem; cursor: pointer; white-space: nowrap; }
+.clue-street.active { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.heading-btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.action-info { flex: 1 1 100%; min-width: 0; }
+.fr-hint { border-radius: 14px; }
+@media (min-width: 900px), (orientation: landscape) and (max-height: 560px) {
+  .ip-full > .task-meta:has(.fr-hint) { flex-wrap: wrap; row-gap: 4px; }
+  .ip-full > .task-meta > .fr-hint { min-width: 0; }
+}

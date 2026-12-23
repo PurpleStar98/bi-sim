@@ -12,12 +12,13 @@
  */
 import type { Dataset, Street } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
+import type { LngLat } from '../geo/geo';
 import { buildAreaFilter } from '../data/areas';
 import { AreaScope, districtWithin } from '../data/scope';
 import type { KnowledgeModel, Mode } from '../stats/knowledge';
 import { StreetResolver, streetEstimate, topErrors } from '../stats/knowledge';
 import { TaskFactory, type NetworkTask, type TaskType } from '../tasks/networkTasks';
-import { generateRouteTask, type RouteTask } from '../tasks/routeTasks';
+import { generateRouteTask, withOwnStart, type RouteTask } from '../tasks/routeTasks';
 import { candidateStreets, shuffle } from './quiz';
 import { ERROR_LABEL } from './quiz';
 import { isDue, type LearnItem } from './srs';
@@ -69,7 +70,7 @@ export interface PlanInput {
   rng?: () => number;
   now?: number;
   /** eigener Startpunkt: Routenaufgaben beginnen dort */
-  startPoint?: { node: number; label: string } | null;
+  startPoint?: { node: number; label: string; point?: LngLat } | null;
 }
 
 interface Ctx extends PlanInput {
@@ -219,7 +220,7 @@ export function planDaily(input: PlanInput): Plan {
       const sp = input.startPoint;
       // Ziel immer im Gebiet; vom eigenen Startpunkt aus, falls gewählt (kein Ausweichen auf ganz Bielefeld)
       const t0 = generateRouteTask(ds, { difficulty: 1, area, rng: c.rng, from: sp ? { node: sp.node } : undefined }) ?? (sp ? generateRouteTask(ds, { difficulty: 2, area, rng: c.rng, from: { node: sp.node } }) : null);
-      const t = t0 && sp ? { ...t0, start: { ...t0.start, label: sp.label } } : t0;
+      const t = t0 && sp ? withOwnStart(t0, sp) : t0;
       if (t) steps.push({ kind: 'route', title: sp ? `Route ab ${sp.label}` : 'Route planen', reason: Number.isFinite(routeVal) ? 'Routenkenntnis ist derzeit schwächer als die Simulation.' : 'Verbindungen im Netz üben.', task: t });
     } else steps.push({ kind: 'sim', title: `Orientierungssimulation (Stufe ${stage})`, reason: Number.isFinite(simVal) ? `Stufe nach deinem bisherigen Simulationsergebnis gewählt.` : 'Position in der Stadt einordnen.', simStage: stage, area });
   }

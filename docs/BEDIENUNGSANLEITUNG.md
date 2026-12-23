@@ -37,6 +37,7 @@ Trainiert gezielt Straßen, die man leicht verwechselt, weil sie direkt nebenein
 ## Antworten und Karte
 
 * Antwortmöglichkeiten, Eingaben und Rückmeldungen stehen **unter der Karte** (Smartphone hochkant) bzw. **rechts daneben** (Querformat, Tablet, PC) – sie verdecken die Karte nie. Lange Listen scrollen in ihrem eigenen Bereich, die Karte behält ihre Größe.
+* **Texte einklappen** (Pfeil **⌃** rechts oben an jedem Textbereich): Aufgabe, Lösung, Hinweise, Streckenangaben und Lagehinweise schrumpfen auf eine schmale Leiste mit Überschrift und Kurzfassung – die Karte bekommt den Platz. Antippen der Leiste klappt wieder auf. Die Aufgabe läuft dabei unverändert weiter; Antwort- und „Weiter“-Knöpfe bleiben erreichbar. Die Einstellung gilt je Bereich für **alle Übungen** und bleibt gespeichert.
 * **Vollbild** (Symbol mit vier Ecken oben links auf der Karte): Der Trainingsbereich füllt den ganzen Bildschirm (auf Android ohne Statusleiste), Aufgabe und Antworten bleiben neben bzw. unter der Karte. Zurück-Taste, Esc oder erneutes Tippen beenden das Vollbild; Aufgabe, Eingaben und Kartenausschnitt bleiben erhalten.
 * **Bedienhinweise** (z. B. „Tippe auf die Karte, wo du die Straße vermutest …“) lassen sich mit dem „×“ an einem Hinweis oder unter Einstellungen → Training ausblenden (gilt dann für alle Bedienhinweise, dort wieder einschaltbar) – das schafft Platz für die Karte.
 * Bei mehreren Tipps ist nur der neueste ausgeschrieben; „+N frühere Tipps“ blendet die übrigen ein.
@@ -147,6 +148,7 @@ Einstellungen → Datensicherung → **„Wiederherstellen …“** → Quelle w
 * **Startstraße** für „Route im Kopf“: automatisch die Straße, an der der Startpunkt liegt; unter „Ändern“ eine andere Straße am Startpunkt wählen oder „Keine Vorbelegung“. Sie wird als erste Straße vorausgefüllt und lässt sich mit ✕ entfernen.
 * Im Feld **„Start“** (Routen, Simulation) „Von Startpunkt: …“ wählen. Gilt für Routenaufgaben aller Art, „Route im Kopf“ und die Streckenverfolgung (Simulation Stufe 4–7).
 * Optional: „Routen im Tagestraining vom ausgewählten Startpunkt beginnen“.
+* Liegt der gespeicherte Punkt nicht direkt an einer befahrbaren Straße, nennt die Aufgabe die Stelle, an der sie tatsächlich beginnt, samt Abstand, und zeichnet die Verbindung gestrichelt ein.
 * Der Startpunkt wird nur auf diesem Gerät gespeichert.
 
 ## Straßenquiz
@@ -195,8 +197,9 @@ Mit dem Knopf „Luftbild/Karte“ oben links wechselst du die Ansicht. Mit eine
 ## Navigationssimulation (Simulation → „Navigationssimulation“)
 
 1. Stufe wählen: **Nah** (ca. 0,7–1,6 km), **Mittel** (1,5–3,2 km) oder **Weit** (3–6,5 km); optional „Straßennamen an Abzweigen zeigen“.
-2. Du stehst irgendwo im Trainingsgebiet (Pfeil = Fahrtrichtung). Oben steht nur der **Name der Zielstraße**.
-3. An jeder Kreuzung/Einmündung wählst du die Richtung (von links nach rechts sortiert, z. B. „← links“, „↑ geradeaus“). Angeboten wird **jede Straße, die dort tatsächlich abgeht** – auch wenn sie laut Kartendaten eine Einbahnstraße in Gegenrichtung ist oder ein Abbiegeverbot gilt. Solche Richtungen sind gestrichelt umrandet und mit **⚠** markiert („laut Karte Einbahnstraße“ bzw. „Abbiegeverbot“); du kannst sie trotzdem wählen. **Wenden** steht unten in der Leiste immer zur Wahl (mit ⚠, wenn es laut Karte nicht erlaubt ist). Ausnahme: Auf den baulich getrennten Fahrbahnen von Autobahn und Schnellstraße (inkl. Auf- und Abfahrten) gibt es keine Fahrt gegen die Richtung und kein Wenden. Die Fahrt läuft automatisch bis zur nächsten Entscheidung weiter; die Karte folgt in Fahrtrichtung.
+2. Du beginnst am grün markierten **Start** im Trainingsgebiet; oben steht, an welcher Straße und Ecke er liegt. Der Pfeil fährt von dort sichtbar bis zur ersten Stelle, an der es etwas zu entscheiden gibt. Vom Ziel steht dort nur der **Name der Straße**.
+3. An jeder Kreuzung/Einmündung wählst du die Richtung im **Richtungsfeld mit festen Plätzen**: Norden immer oben, Osten rechts, Süden unten, Westen links, die Diagonalen in den Ecken. Richtungen, in die keine Straße führt, bleiben grau an ihrem Platz. Auf jedem Knopf stehen Straßenname, Himmelsrichtung und das Fahrmanöver aus deiner Sicht („SO · links“); der Pfeil in der Mitte zeigt, wohin du gerade fährst. Angeboten wird **jede Straße, die dort tatsächlich abgeht** – auch wenn sie laut Kartendaten eine Einbahnstraße in Gegenrichtung ist oder ein Abbiegeverbot gilt. Solche Richtungen sind gestrichelt umrandet und mit **⚠** markiert („laut Karte Einbahnstraße“ bzw. „Abbiegeverbot“); du kannst sie trotzdem wählen. **Wenden** steht im Richtungsfeld immer zur Wahl, und zwar in der Richtung, aus der du kommst (mit ⚠, wenn es laut Karte nicht erlaubt ist). Ausnahme: Auf den baulich getrennten Fahrbahnen von Autobahn und Schnellstraße (inkl. Auf- und Abfahrten) gibt es keine Fahrt gegen die Richtung und kein Wenden. Die Fahrt läuft automatisch bis zur nächsten Entscheidung weiter; die Karte folgt, **Norden ist oben** – passend zum Richtungsfeld. Mit **„↑ Fahrtrichtung“** oben links dreht sie sich stattdessen mit (Umschalter, wird gemerkt).
+   * **Straße unbekannt?** „Hinweise zur Lage“ hilft bei der Zielstraße und den Straßen an der Kreuzung (siehe unten).
    * Mit **„Luftbild“/„Karte“** oben links schaltest du zwischen Luftbild (mit eingezeichnetem Straßennetz) und Karte um – wie in den anderen Simulationen.
 4. **„Sonstiges“:**
    * *Geradeaus bis …* – Straßenname eintippen (mit Vorschlägen): Du fährst geradeaus, bis diese Straße kreuzt. Geht das nicht (Straße liegt nicht auf dem geraden Weg, Sackgasse, Abbiegen nötig), steht dort, warum.
@@ -206,12 +209,24 @@ Mit dem Knopf „Luftbild/Karte“ oben links wechselst du die Ansicht. Mit eine
 5. Ergebnis: Ziel erreicht, gefahrene Strecke im Vergleich zur kürzesten erlaubten Strecke (Einbahnstraßen, Abbiegeverbote, kein Wenden), richtige/falsche Entscheidungen, Rückgängig und Hilfen. Eine Entscheidung gilt als richtig, wenn sie den Weg nicht nennenswert verlängert. Übergangene Kartenregeln (⚠) werden gezählt und aufgelistet, **aber nicht als Fehler gewertet** – die Entscheidung wird wie jede andere nach der Strecke beurteilt; eine Abkürzung kann die Punktzahl nicht über 100 % heben. Auf der Karte: idealer Weg grün gestrichelt, Zielstraße rot.
 6. Eine laufende Navigation wird gespeichert und nach dem Neuladen fortgesetzt. Die Gesamtstatistik steht auf der Karte der Stufe.
 
+## Lagehinweise: „Straße unbekannt?“
+
+In der Navigationssimulation, der Routenplanung (auch bei „Ziel zuerst finden“) und „Route im Kopf“ gibt es den Knopf **„Straße unbekannt? Hinweise zur Lage“**. Du suchst zuerst selbst; jeder Druck auf „Nächster Hinweis“ zeigt genau **einen** weiteren Hinweis, vom Groben zum Genauen:
+
+* Stadtbezirk und Lage zur Innenstadt · Art der Straße (Hauptstraße, Verbindungsstraße, Durchgangsstraße, Sackgasse) und Länge · Verlaufsrichtung
+* zwischen welchen Hauptstraßen sie liegt · ein bekannter Ort oder eine bekannte Kreuzung in der Nähe · Nachbarstraßen
+* welche Straßen sie kreuzt, welche einmünden · wo sie beginnt und endet
+
+Bei mehreren Straßen (Kreuzungen, Abzweige) wählst du oben, zu welcher Straße du etwas wissen möchtest. Straßen, die du laut Lernstand schon kennst, werden bevorzugt als Bezug genannt. Alle Angaben werden aus dem Straßennetz berechnet; was sich nicht eindeutig bestimmen lässt, wird weggelassen. Je Hinweis zieht die Übung **3 %** ab (zusammen mit Tipps höchstens 50 %).
+
 ## Karte: Gesten und Ausrichtung
+
+* **Nordpfeil** oben rechts: Die **rote Spitze zeigt immer nach Norden**, auch wenn die Karte gedreht ist. Antippen stellt Norden wieder nach oben. (In Stufe 2 der Simulation erscheint er erst nach der Antwort, weil dort nach der Himmelsrichtung gefragt wird.)
 
 * **Doppeltippen** vergrößert an dieser Stelle – es gibt dabei **keine** Antwort. Ein einfacher Tipp gilt erst nach einem kurzen Moment als Antwort.
 * **Zwei-Finger-Tipp** verkleinert. **Zwei Finger** zoomen, verschieben und drehen.
 * **Doppeltippen, halten und ziehen**: nach oben = vergrößern, nach unten = verkleinern (umkehrbar unter Einstellungen → „Bedienung der Karte“).
-* Oben links auf der Trainingskarte: **Vollbild**, wo sinnvoll **„↑ Richtung“** (Route: Ziel, Simulation: Blickrichtung – dreht die Karte in Fahrtrichtung) und **Luftbild/Karte**. Der **Kompass** oben rechts stellt jederzeit Norden wieder her. Die früheren Dreh-Tasten sind durch den Vollbild-Knopf ersetzt; gedreht wird mit zwei Fingern.
+* Oben links auf der Trainingskarte: **Vollbild**, wo sinnvoll **„↑ Richtung“** (Route: Ziel, Simulation: Blickrichtung – dreht die Karte in Fahrtrichtung) und **Luftbild/Karte**. Die früheren Dreh-Tasten sind durch den Vollbild-Knopf ersetzt; gedreht wird mit zwei Fingern.
 
 ## Kreuzungstraining & Stadtbezirke
 

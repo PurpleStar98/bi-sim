@@ -82,7 +82,7 @@ function DailyInner({ fresh, onNew }: { fresh: boolean; onNew: () => void }) {
         }
       }
       if (!snap || !plan) {
-        plan = planDaily({ ds, items, model, area, minutes: settings.dailyMinutes, startPoint: settings.dailyFromStart && chosen ? { node: chosen.node, label: chosen.sp.name } : null });
+        plan = planDaily({ ds, items, model, area, minutes: settings.dailyMinutes, startPoint: settings.dailyFromStart && chosen ? { node: chosen.node, label: chosen.sp.name, point: chosen.sp.point } : null });
         snap = {
           v: 1,
           id: newSessionId(),

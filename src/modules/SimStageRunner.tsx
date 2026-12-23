@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset, Street } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
-import { bearing, formatDistance, haversine, type LngLat } from '../geo/geo';
+import { formatDistance, haversine, type LngLat } from '../geo/geo';
 import { COMPASS8, compassName8, scoreCompass } from '../geo/heading';
 import { namesMatch } from '../learning/names';
 import { scoreFromDistance, shuffle } from '../learning/quiz';
@@ -20,11 +20,9 @@ import { drawNameComparison, drawTips } from '../map/overlays';
 import { useOrientation } from '../map/useOrientation';
 import { pathGeometry } from '../routing/graph';
 import { useSettings } from '../settings/settings';
-import { kvGet, kvSet } from '../storage/db';
 import type { StreetImage } from '../streetview/provider';
-import { generateRouteTask, type RouteTask, type SimStart } from '../tasks/routeTasks';
-import { crossingInArea, mainRoadQuestion, nearbyNames } from '../tasks/simQuestions';
-import { inArea } from '../data/scope';
+import { generateRouteTask, type RouteTask, type SimStart, withOwnStart } from '../tasks/routeTasks';
+import { lookaheadItems, mainRoadQuestion, nearbyNames, uniqueQuestions } from '../tasks/simQuestions';
 import { generateTrack, maneuverText, startText, endText, trackJunctions, fmtDist, type Track } from '../tasks/track';
 import { NameInput } from '../components/NameInput';
 import { OrientationBar } from '../components/ui';
@@ -34,8 +32,11 @@ import { makeTipsCtl, TipButton, TipList, useTips } from '../components/Tips';
 import { SubtaskNav, toneOfScore, useSeries, type SubStatus } from '../components/SubtaskNav';
 import { useAnswerKey, useStepRef, useStepState } from '../components/StepMemory';
 import { DontKnow, type GiveUp } from '../components/DontKnow';
+import { CompassAnswer } from '../components/CompassRose';
+import { InfoPanel } from '../components/InfoPanel';
 import { ImageCorrectionPanel } from '../components/ImageCorrection';
-import { findSimStart, frHint, historyEntry, imageDetail, type SimHistoryEntry } from './SimulationRunner';
+import { findSimStart, frHint, historyEntry, imageDetail } from './SimulationRunner';
+import { appendSimHistory, loadSimHistory, type SimHistoryEntry } from '../learning/simHistory';
 import { MentalRouteRunner } from './MentalRouteRunner';
 import { simStartAt } from '../data/startPoints';
 
@@ -43,7 +44,7 @@ export type Help = 'auswahl' | 'eingabe' | 'frei';
 export const STAGES = [
   { n: 1, title: 'Straßenidentifikation', text: 'Luftbild/Foto in Fahrtrichtung: Welche Straße ist das? Hilfestellung von Auswahl bis freie Eingabe.' },
   { n: 2, title: 'Orientierung auf der Karte', text: 'Eine Aufgabe pro Ort: Position, Himmelsrichtung, Stadtbezirk oder nächste Hauptstraße bestimmen – ohne Kompass. Danach direkt die nächste Aufgabe.' },
-  { n: 3, title: 'Kreuzungsvorausschau', text: 'Du kennst Straße und FR: Welche Kreuzung kommt als Nächstes – und wohin kommst du beim Abbiegen?' },
+  { n: 3, title: 'Kreuzungsvorausschau', text: 'Du kennst Straße und FR: Welche Straße kommt als Nächstes, und auf welche Straße kommst du an der darauffolgenden Kreuzung?' },
   { n: 4, title: 'Orientierung ohne Karte', text: 'Eine Streckenbeschreibung mit Straßennamen – danach die eigene Position auf der Karte bestimmen.' },
   { n: 5, title: 'Mentale Routenplanung', text: 'Start und Ziel nur als Namen: Route im Kopf als Straßenfolge planen, dann auf der Karte prüfen.' },
   { n: 6, title: 'Streckenverfolgung', text: 'Fahranweisungen ohne Straßennamen über mehrere Kreuzungen; zwischendurch Straße und Richtung bestimmen.' },
@@ -61,7 +62,7 @@ interface Props {
   /** „Nächste Aufgabe“ anbieten (Einzelaufgaben-Modus der Simulationsseite) */
   onNext?: (avgScore: number | null, scores?: Record<string, number>) => void;
   /** eigener Startpunkt (Stufen 4–7) */
-  fixedStart?: { node: number; label: string; street?: string | null } | null;
+  fixedStart?: { node: number; label: string; street?: string | null; point?: LngLat } | null;
 }
 
 export function SimStageRunner(p: Props) {
@@ -109,39 +110,13 @@ function StreetAnswer({ help, options, names, value, onChange, onSubmit, onGiveU
   );
 }
 
-function CompassAnswer({ onAnswer, removed, selected, deferred }: { onAnswer: (sector: number) => void; removed?: Set<number>; selected?: number; deferred?: boolean }) {
-  if (deferred)
-    return (
-      <div className="sheet compass-sheet">
-        <div className="choices compass-grid" role="group" aria-label="Himmelsrichtung">
-          {COMPASS8.map((c, i) => (
-            <button key={c} type="button" className={`btn choice ${selected === i ? 'selected' : ''} ${removed?.has(i) ? 'removed' : ''}`} disabled={removed?.has(i)} aria-pressed={selected === i} onClick={() => onAnswer(i)}>
-              {c}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  return (
-    <div className="sheet compass-sheet">
-      <DelayedChoices className="compass-grid" label="Himmelsrichtung" options={[...COMPASS8]} disabled={removed} onPick={(_c, i) => onAnswer(i)} />
-    </div>
-  );
-}
-
-async function saveHistory(e: SimHistoryEntry) {
-  const hist = await kvGet<SimHistoryEntry[]>('simHistory', []);
-  hist.push(e);
-  await kvSet('simHistory', hist.slice(-300));
-}
-
 function useNames(ds: Dataset) {
   return useMemo(() => [...new Set(ds.streets.map((s) => s.name))].sort((a, b) => a.localeCompare(b, 'de')), [ds]);
 }
 
 /** Stufe 2 (Einzelaufgabe): Aufgabenart mit dem bisher schwächsten Ergebnis wählen, nicht zweimal hintereinander dieselbe */
 async function pickStage2Kind(avail: string[]): Promise<string> {
-  const hist = (await kvGet<SimHistoryEntry[]>('simHistory', [])).slice(-40);
+  const hist = (await loadSimHistory()).slice(-40);
   const mean = (k: string) => {
     const v = hist.map((h) => h.scores?.[k]).filter((x): x is number => typeof x === 'number');
     return v.length ? v.reduce((a, b) => a + b, 0) / v.length : -1; // noch nie geübt zuerst
@@ -151,6 +126,17 @@ async function pickStage2Kind(avail: string[]): Promise<string> {
   const list = cands.length ? cands : avail;
   const ranked = shuffle(list).sort((a, b) => mean(a) - mean(b));
   return ranked[0];
+}
+
+/** Wie ungünstig ist ein Startort für die Vorausschau? 0 = neue Kreuzung; sonst je kürzer her, desto ungünstiger */
+function lookaheadPenalty(ds: Dataset, area: AreaFilter | null, hist: SimHistoryEntry[]) {
+  const done = hist.slice(-60).flatMap((h) => h.crossings ?? []);
+  return (s: SimStart) => {
+    const items = lookaheadItems(ds, s, area);
+    if (!items.length) return 1000;
+    for (let k = done.length - 1; k >= 0; k--) if (items.some((i) => haversine(done[k], ds.nodes[i.crossing.node]) < 40)) return k + 1;
+    return 0;
+  };
 }
 
 // ------------------------------------------------------------ Stufen 1–3: Standort
@@ -212,7 +198,9 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
       t0.current = performance.now();
       return;
     }
-    findSimStart(ds, area, settings, useStreetView).then(async (r) => {
+    // Vorausschau: Orte ohne auswertbare Kreuzung und kürzlich abgefragte Kreuzungen meiden
+    const rate = stage === 3 ? (hist: SimHistoryEntry[]) => lookaheadPenalty(ds, area, hist) : undefined;
+    findSimStart(ds, area, settings, useStreetView, rate).then(async (r) => {
       if (!alive) return;
       if (stage === 2 && r.start) {
         const avail = ['position', 'richtung', ...(ds.districtOf(r.start.point) ? ['bezirk'] : []), ...(mainRoadQuestion(ds, r.start, area) ? ['hauptstrasse'] : [])];
@@ -265,39 +253,27 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
       }
       if (kind2 === 'position') qs.push({ key: 'position', text: 'Wo in Bielefeld bist du? Tippe auf die Übersichtskarte.', kind: 'tap', error: 'position-falsch', tips: tipsOn ? tipsPosition(ds, start.point, `${start.edge.id}`, { street: s }) : [] });
     } else {
-      // Querstraße nur, wenn sie im Trainingsgebiet liegt (sonst Ersatzfrage)
-      const nc = crossingInArea(ds, start, area);
-      if (nc) {
-        const cn = [...new Set(nc.streets.map((i) => ds.streets[i].name))];
-        const target = ds.streets[nc.streets[0]];
-        const opts = shuffle([cn[0], ...nearbyNames(ds, start.point, [...cn, s.name], area, 3, rng)], rng);
-        qs.push({ key: 'naechste', text: `Welche Straße kreuzt als Nächstes (nach ca. ${fmtDist(nc.dist + 20)})?`, kind: 'street', correct: cn, options: opts, help, error: 'kreuzung-nicht-erkannt', street: target, tips: streetTips(target, opts, help, [s.name, ...cn.slice(1)], false) });
-        // Abbiegen an dieser Kreuzung
-        const node = nc.node;
-        const inB = bearing(start.point, ds.nodes[node]);
-        const turns = ds.adj[node]
-          .map((eid) => ds.edges[eid])
-          .filter((e) => e.street >= 0 && ds.streets[e.street].name !== s.name)
-          .map((e) => {
-            const other = e.from === node ? e.coords[Math.min(1, e.coords.length - 1)] : e.coords[Math.max(0, e.coords.length - 2)];
-            const a = ((bearing(ds.nodes[node], other) - inB + 540) % 360) - 180;
-            return { name: ds.streets[e.street].name, street: ds.streets[e.street], a };
-          })
-          .filter((t) => inArea(area, t.street));
-        const right = turns.filter((t) => t.a > 35 && t.a < 145);
-        const left = turns.filter((t) => t.a < -35 && t.a > -145);
-        const side = right.length === 1 ? { dir: 'rechts', t: right[0] } : left.length === 1 ? { dir: 'links', t: left[0] } : null;
-        if (side && !(side.dir === 'rechts' ? left : right).some((x) => x.name === side.t.name)) {
-          const o = shuffle([side.t.name, ...shuffle(nearNames.filter((x) => x !== side.t.name), rng).slice(0, 3)], rng);
-          qs.push({ key: 'abbiegen', text: `Du biegst an dieser Kreuzung ${side.dir} ab. Auf welcher Straße bist du dann?`, kind: 'street', correct: [side.t.name], options: o, help, error: 'kreuzung-nicht-erkannt', street: side.t.street, tips: streetTips(side.t.street, o, help, [s.name, ...cn], false) });
-        }
+      // Vorausschau: je Kreuzung genau eine Frage, nur im Trainingsgebiet (sonst Ersatzfrage)
+      const asked: string[] = [s.name];
+      for (const it of lookaheadItems(ds, start, area)) {
+        const target = ds.streets[it.street];
+        const opts = shuffle([it.names[0], ...nearbyNames(ds, start.point, [...asked, ...it.names], area, 3, rng)], rng);
+        const m = fmtDist(it.crossing.dist);
+        const text =
+          it.key === 'naechste'
+            ? `Welche Straße kreuzt oder mündet als Nächstes (nach ca. ${m})?`
+            : it.key === 'abbiegen'
+              ? `Dort fährst du geradeaus weiter und biegst erst an der nächsten weiteren Straße (ca. ${m} von deinem Standort) ${it.side} ab. Auf welcher Straße bist du dann?`
+              : `Dort fährst du geradeaus weiter: Welche weitere Straße kommt danach (ca. ${m} von deinem Standort)?`;
+        qs.push({ key: it.key, text, kind: 'street', correct: it.names, options: opts, help, error: 'kreuzung-nicht-erkannt', street: target, tips: streetTips(target, opts, help, [...asked, ...it.names.filter((n) => n !== target.name)], false) });
+        asked.push(...it.names);
       }
       if (!qs.length) {
         const options = shuffle([s.name, ...nearNames], rng);
         qs.push({ key: 'strasse', text: 'Welche Straße ist das?', kind: 'street', correct: [s.name], options, help, error: 'nicht-erkannt', street: s, tips: streetTips(s, options, help) });
       }
     }
-    return qs;
+    return uniqueQuestions(qs);
   }, [ds, area, start, stage, help, kind2, settings.tipsEnabled]);
 
   const series = useSeries<QEntry>(Math.max(1, questions.length), mode);
@@ -438,14 +414,21 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
       detail: { stage, help, ...scores, answers, ...imageDetail(start, image), ...(tipIds.length ? { tips: tipIds, tipCost: Math.round((cost / n) * 100) / 100, rawScore: Math.round((raw / n) * 1000) / 1000 } : {}), headingSource: start.headingSource },
       streets: [start.street.id],
     });
-    saveHistory(historyEntry(start, image, scores, stage)).catch((e) => logError('Simulationsverlauf speichern', e, { silent: true }));
+    appendSimHistory(historyEntry(start, image, scores, stage, stage === 3 ? lookaheadItems(ds, start, area).map((i) => ds.nodes[i.crossing.node]) : undefined)).catch((e) => logError('Simulationsverlauf speichern', e, { silent: true }));
     session.finish().catch((e) => logError('Trainingseinheit speichern', e, { silent: true }));
     return result;
   };
 
+  const finished = useRef(false);
   const finishWith = async (next: boolean) => {
+    // Doppeltes Antippen darf die Aufgabe nicht zweimal abschließen (sonst doppelt gezählt)
+    if (finished.current) return;
+    finished.current = true;
     const r = await finalize();
-    if (!r) return;
+    if (!r) {
+      finished.current = false;
+      return;
+    }
     if (next && onNext) onNext(r.avg, r.scores);
     else onDone(r.avg, r.scores);
   };
@@ -461,41 +444,50 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
   const res = entry.res;
   return (
     <div className={`trainer ${embedded ? 'embedded' : ''} ${hasImage ? 'with-image' : ''}`}>
-      <div className="task-bar">
-        <div className="task-meta">
-          <span className="pill">
-            Stufe {stage}
-            {questions.length > 1 ? ` · ${idx + 1}/${questions.length}` : ''}
-          </span>
-          {showFr && (
-            <span className="fr-hint" data-testid="fr-hint">
-              {stage === 3 ? `${start.street.name} · ` : ''}
-              {frHint(start.point, start.heading)}
+      <InfoPanel
+        id="aufgabe"
+        title="Frage"
+        summary={q.text}
+        className="task-bar"
+        head={
+          <div className="task-meta">
+            <span className="pill">
+              Stufe {stage}
+              {questions.length > 1 ? ` · ${idx + 1}/${questions.length}` : ''}
             </span>
-          )}
-          <span className="grow" />
-          {!locked && <TipButton ctl={tips} />}
-        </div>
+            {showFr && (
+              <span className="fr-hint" data-testid="fr-hint">
+                {stage === 3 ? `${start.street.name} · ` : ''}
+                {frHint(start.point, start.heading)}
+              </span>
+            )}
+            <span className="grow" />
+            {!locked && <TipButton ctl={tips} />}
+          </div>
+        }
+        footer={
+          deferred && !tapCtl.isPending && (
+            <div className="row series-row" data-testid="series-bar">
+              {!isLast ? (
+                <button type="button" className="btn primary grow" onClick={series.advance} data-testid="series-next">
+                  {entry.value !== undefined ? 'Weiter' : 'Überspringen'} ›
+                </button>
+              ) : (
+                <button type="button" className="btn primary grow" onClick={evaluateAll} data-testid="series-evaluate">
+                  Auswerten
+                </button>
+              )}
+            </div>
+          )
+        }
+      >
         <SubtaskNav count={questions.length} current={idx} frontier={series.frontier} status={status} onGo={series.go} label="Frage" />
         <div className="task-q" data-testid="stage-question">
           {q.text}
         </div>
         {note && idx === 0 && !res && <div className="task-hint">{note}</div>}
         <TipList ctl={tips} />
-        {deferred && !tapCtl.isPending && (
-          <div className="row series-row" data-testid="series-bar">
-            {!isLast ? (
-              <button type="button" className="btn primary grow" onClick={series.advance} data-testid="series-next">
-                {entry.value !== undefined ? 'Weiter' : 'Überspringen'} ›
-              </button>
-            ) : (
-              <button type="button" className="btn primary grow" onClick={evaluateAll} data-testid="series-evaluate">
-                Auswerten
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+      </InfoPanel>
       {hasImage && (
         <figure className="street-image">
           <img src={image!.url} alt="Straßenansicht" onError={() => setImage(null)} />
@@ -516,21 +508,14 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
         allowRotate={orient.allowRotate}
         className="trainer-map"
         showDistricts={q.kind === 'tap' && !peeking}
-       
         onClick={(pt) => {
           if (q.kind !== 'tap' || locked || peeking) return;
           handle?.setPoints('tap', [{ p: pt, color: '#fd7e14', radius: 9 }]);
           tapCtl.schedule('Position markiert', () => answer(pt), () => handle?.clear('tap'));
         }}
       >
-        {(q.kind !== 'tap' || peeking) && stage !== 2 && <OrientationBar headingLabel="Fahrtrichtung" onHeading={orient.alignHeading} imagery={imagery} onImagery={setImagery} />}
-        {(q.kind !== 'tap' || peeking) && stage === 2 && (
-          <div className="orient-bar">
-            <button type="button" className={`icon-btn imagery-btn ${imagery ? 'on' : ''}`} onClick={() => setImagery(!imagery)}>
-              {imagery ? 'Karte' : 'Luftbild'}
-            </button>
-          </div>
-        )}
+        {/* Stufe 2 fragt nach der Himmelsrichtung: keine Ausrichtungshilfe */}
+        {(q.kind !== 'tap' || peeking) && <OrientationBar headingLabel="Fahrtrichtung" onHeading={stage === 2 ? undefined : orient.alignHeading} imagery={imagery} onImagery={setImagery} />}
       </MapView>
       {!locked && q.kind === 'tap' && <UndoBar ctl={tapCtl} />}
       {!locked && q.kind === 'tap' && !tapCtl.isPending && (
@@ -566,8 +551,36 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
           <DelayedChoices options={q.options!} disabled={removed} onPick={(o) => answer(o)} />
         ))}
       {res && (
-        <div className={`sheet tone-${res.score >= 0.75 ? 'ok' : res.score >= 0.4 ? 'warn' : 'bad'}`} data-testid="stage-feedback">
-          <p>{res.text}</p>
+        <InfoPanel
+          id="loesung"
+          title="Lösung"
+          summary={res.text}
+          className={`sheet tone-${res.score >= 0.75 ? 'ok' : res.score >= 0.4 ? 'warn' : 'bad'}`}
+          testId="stage-feedback"
+          head={<p className="ip-lead">{res.text}</p>}
+          footer={
+            reviewing ? (
+              <button type="button" className="btn primary block" onClick={() => series.go(series.frontier)} data-testid="stage-current">
+                Zur aktuellen Frage ({series.frontier + 1})
+              </button>
+            ) : !isLast ? (
+              <button type="button" className="btn primary block" onClick={series.advance} autoFocus data-testid="stage-next">
+                Weiter
+              </button>
+            ) : (
+              <div className="row wrap">
+                {onNext && (
+                  <button type="button" className="btn primary grow" onClick={() => finishWith(true)} autoFocus data-testid="stage-next-task">
+                    Nächste Aufgabe
+                  </button>
+                )}
+                <button type="button" className={`btn ${onNext ? '' : 'primary block'}`} onClick={() => finishWith(false)} data-testid="stage-next">
+                  {onNext ? 'Beenden' : 'Abschließen'}
+                </button>
+              </div>
+            )
+          }
+        >
           {res.cmpText && (
             <p className="note small" data-testid="name-compare">
               {res.cmpText}
@@ -580,26 +593,6 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
           )}
           {allRevealed && <p className="muted small">Standort: {start.street.name} ({start.street.d[0]?.n ?? '–'}), {frHint(start.point, start.heading)}.</p>}
           {corrNote && <p className="notice small">{corrNote}</p>}
-          {reviewing ? (
-            <button type="button" className="btn primary block" onClick={() => series.go(series.frontier)} data-testid="stage-current">
-              Zur aktuellen Frage ({series.frontier + 1})
-            </button>
-          ) : !isLast ? (
-            <button type="button" className="btn primary block" onClick={series.advance} autoFocus data-testid="stage-next">
-              Weiter
-            </button>
-          ) : (
-            <div className="row wrap">
-              {onNext && (
-                <button type="button" className="btn primary grow" onClick={() => finishWith(true)} autoFocus data-testid="stage-next-task">
-                  Nächste Aufgabe
-                </button>
-              )}
-              <button type="button" className={`btn ${onNext ? '' : 'primary block'}`} onClick={() => finishWith(false)} data-testid="stage-next">
-                {onNext ? 'Beenden' : 'Abschließen'}
-              </button>
-            </div>
-          )}
           {image && allRevealed && (
             <button
               type="button"
@@ -613,7 +606,7 @@ function PositionStage({ ds, stage, area, help = 'auswahl', useStreetView = true
               Foto falsch zugeordnet? Korrigieren
             </button>
           )}
-        </div>
+        </InfoPanel>
       )}
       {correcting && image && (
         <ImageCorrectionPanel
@@ -636,7 +629,7 @@ function MentalStage({ ds, area, embedded, onDone, fixedStart }: Props) {
     const from = fixedStart ? { node: fixedStart.node } : undefined;
     // nur im Trainingsgebiet (kein Ausweichen auf ganz Bielefeld); vom Startpunkt aus ggf. größere Entfernung
     const t = generateRouteTask(ds, { difficulty: 1, area, intersectionsOnly: true, from }) ?? generateRouteTask(ds, { difficulty: 2, area, intersectionsOnly: true, from, range: [300, 20000] });
-    setTask(t && fixedStart ? { ...t, start: { ...t.start, label: fixedStart.label } } : t);
+    setTask(t && fixedStart ? withOwnStart(t, fixedStart) : t);
   }, [ds, area, fixedStart]);
   if (task === undefined) return <div className="loading">Suche Start und Ziel …</div>;
   if (!task) return <p className="muted">Keine passende Aufgabe gefunden.</p>;
@@ -679,7 +672,7 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
       t0.current = performance.now();
       return; // wiederaufgenommen: dieselbe Strecke
     }
-    kvGet<SimHistoryEntry[]>('simHistory', []).then((h) => {
+    loadSimHistory().then((h) => {
       const fs = fixedStart ? () => simStartAt(ds, fixedStart.node) : undefined;
       // Strecke immer im Trainingsgebiet (auch ab eigenem Startpunkt); kein Ausweichen auf ganz Bielefeld
       const t = generateTrack(ds, { area, maneuvers: nMan, avoid: h.slice(-40).map((x) => x.point), fixedStart: fs }) ?? generateTrack(ds, { area, maneuvers: Math.max(2, nMan - 2), fixedStart: fs });
@@ -750,7 +743,7 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
     const ids = track.streetsVisited.map((i) => ds.streets[i].id);
     const tl = tipLog.current;
     persistAnswer({ id: `location:${track.start.street.id}`, kind: 'location', ref: track.start.street.id, label: `Strecke ab ${track.start.street.name}`, district: track.start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 400000, errorType: errors.current[0], dedupeKey: answerKey('end'), detail: { stage, ...scores.current, ...(tl.ids.length ? { tips: tl.ids, tipCost: Math.round((tl.cost / Math.max(1, tl.n)) * 100) / 100, rawScore: Math.round((tl.raw / Math.max(1, tl.n)) * 1000) / 1000 } : {}) }, streets: ids });
-    saveHistory({ ts: Date.now(), point: track.start.point, street: track.start.street.name, scores: { ...scores.current }, stage }).catch((e) => logError('Simulationsverlauf speichern', e, { silent: true }));
+    appendSimHistory({ ts: Date.now(), point: track.start.point, street: track.start.street.name, scores: { ...scores.current }, stage }).catch((e) => logError('Simulationsverlauf speichern', e, { silent: true }));
     session.finish().catch((e) => logError('Trainingseinheit speichern', e, { silent: true }));
     onDone(avg, scores.current);
   };
@@ -773,28 +766,37 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
 
   return (
     <div className={`trainer ${embedded ? 'embedded' : ''}`}>
-      <div className="task-bar">
-        <div className="task-meta">
-          <span className="pill">Stufe {stage}</span>
-          <span className="muted small">{STAGES[stage - 1]?.title}</span>
-          <span className="grow" />
-          {(ev?.type === 'ask-street' || ev?.type === 'ask-dir') && !fb && <TipButton ctl={tips} />}
-        </div>
+      <InfoPanel
+        id="aufgabe"
+        title={`Stufe ${stage}`}
+        summary={ev?.type === 'locate' ? (revealed ? 'Deine Strecke' : 'Wo bist du jetzt? Tippe auf die Karte.') : STAGES[stage - 1]?.title}
+        className="task-bar"
+        head={
+          <div className="task-meta">
+            <span className="pill">Stufe {stage}</span>
+            <span className="muted small">{STAGES[stage - 1]?.title}</span>
+            <span className="grow" />
+            {(ev?.type === 'ask-street' || ev?.type === 'ask-dir') && !fb && <TipButton ctl={tips} />}
+          </div>
+        }
+      >
         {ev?.type === 'locate' && (
           <div className="task-q" data-testid="stage-question">
             {revealed ? 'Deine Strecke' : 'Wo bist du jetzt? Tippe auf die Karte.'}
           </div>
         )}
         {(ev?.type === 'ask-street' || ev?.type === 'ask-dir') && <TipList ctl={tips} />}
-      </div>
+      </InfoPanel>
       {ev?.type !== 'locate' && (
         <div className="text-stage">
           {variant !== 'hard' && log.length > 0 && (
-            <ol className="drive-log">
-              {log.map((t, i) => (
-                <li key={i}>{t}</li>
-              ))}
-            </ol>
+            <InfoPanel id="strecke" title="Bisherige Strecke" summary={log[log.length - 1]} className="drive-log-panel" testId="drive-log">
+              <ol className="drive-log">
+                {log.map((t, i) => (
+                  <li key={i}>{t}</li>
+                ))}
+              </ol>
+            </InfoPanel>
           )}
           {ev?.type === 'drive' && (
             <>
@@ -822,12 +824,19 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
             </>
           )}
           {fb && (
-            <div className={`sheet static tone-${fb.ok ? 'ok' : 'bad'}`} data-testid="stage-feedback">
-              <p>{fb.text}</p>
-              <button type="button" className="btn primary block" onClick={advance} autoFocus data-testid="stage-next">
-                Weiterfahren
-              </button>
-            </div>
+            <InfoPanel
+              id="loesung"
+              title="Lösung"
+              summary={fb.text}
+              className={`sheet static tone-${fb.ok ? 'ok' : 'bad'}`}
+              testId="stage-feedback"
+              head={<p className="ip-lead">{fb.text}</p>}
+              footer={
+                <button type="button" className="btn primary block" onClick={advance} autoFocus data-testid="stage-next">
+                  Weiterfahren
+                </button>
+              }
+            />
           )}
         </div>
       )}
@@ -868,8 +877,19 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
           />
           {!revealed && <UndoBar ctl={tapCtl} />}
           {fb && (
-            <div className={`sheet tone-${fb.ok ? 'ok' : 'bad'}`} data-testid="stage-feedback">
-              <p>{fb.text}</p>
+            <InfoPanel
+              id="loesung"
+              title="Lösung"
+              summary={fb.text}
+              className={`sheet tone-${fb.ok ? 'ok' : 'bad'}`}
+              testId="stage-feedback"
+              head={<p className="ip-lead">{fb.text}</p>}
+              footer={
+                <button type="button" className="btn primary block" onClick={finish} data-testid="stage-next">
+                  Abschließen
+                </button>
+              }
+            >
               <p className="muted small">
                 Strecke: {track.startLabel} → {[...new Set(track.maneuvers.map((m) => m.toStreet))].join(' → ')}
               </p>
@@ -882,10 +902,7 @@ function TrackStage({ ds, area, stage, embedded, onDone, variant, fixedStart }: 
                   ))}
                 </ul>
               )}
-              <button type="button" className="btn primary block" onClick={finish} data-testid="stage-next">
-                Abschließen
-              </button>
-            </div>
+            </InfoPanel>
           )}
         </>
       )}

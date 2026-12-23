@@ -68,13 +68,13 @@ export function ErrorBox({ children }: { children: ReactNode }) {
  * Kartenleiste oben links: Vollbild, ggf. „Richtung oben“ und Luftbild/Karte.
  * Drehen geht mit zwei Fingern (bzw. Rechtsklick-Ziehen); der Kompass rechts stellt Norden wieder nach oben.
  */
-export function OrientationBar(props: { headingLabel?: string; onHeading?: () => void; imagery?: boolean; onImagery?: (v: boolean) => void }) {
+export function OrientationBar(props: { headingLabel?: string; onHeading?: () => void; /** Umschalter statt einmaliger Aktion: Fahrtrichtung ist gerade oben */ headingOn?: boolean; imagery?: boolean; onImagery?: (v: boolean) => void }) {
   useChromeBar();
   return (
     <div className="orient-bar">
       <FullscreenButton />
       {props.onHeading && (
-        <button type="button" className="icon-btn heading-btn" onClick={props.onHeading} title={`${props.headingLabel ?? 'Richtung'} nach oben drehen`} aria-label={`${props.headingLabel ?? 'Richtung'} oben`} data-testid="heading-up">
+        <button type="button" className={`icon-btn heading-btn ${props.headingOn ? 'on' : ''}`} aria-pressed={props.headingOn} onClick={props.onHeading} title={props.headingOn ? 'Karte wieder nach Norden ausrichten' : `${props.headingLabel ?? 'Richtung'} nach oben drehen`} aria-label={`${props.headingLabel ?? 'Richtung'} oben`} data-testid="heading-up">
           ↑ {props.headingLabel ?? 'Richtung'}
         </button>
       )}

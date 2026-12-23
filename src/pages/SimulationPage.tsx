@@ -25,7 +25,7 @@ type SimRun = { stage: number; help: Help; useSV: boolean; withRoute: boolean; a
 /** Stufe der Navigationssimulation (eigene Karte unter den Stufen 1–7) */
 const NAV_STAGE = 8;
 
-const LABEL: Record<string, string> = { strasse: 'Straße erkannt', naechste: 'Nächste Querstraße', abbiegen: 'Abbiegen', richtung: 'Himmelsrichtung', bezirk: 'Stadtbezirk', hauptstrasse: 'Nächste Hauptstraße', position: 'Position auf der Karte', ziel: 'Ziel auf der Karte gefunden', route: 'Route zum Ziel', 'nav-ziel': 'Ziel erreicht', 'nav-entscheidungen': 'Richtige Entscheidungen', 'nav-effizienz': 'Streckeneffizienz' };
+const LABEL: Record<string, string> = { strasse: 'Straße erkannt', naechste: 'Nächste Querstraße', abbiegen: 'Abbiegen', danach: 'Übernächste Straße', richtung: 'Himmelsrichtung', bezirk: 'Stadtbezirk', hauptstrasse: 'Nächste Hauptstraße', position: 'Position auf der Karte', ziel: 'Ziel auf der Karte gefunden', route: 'Route zum Ziel', 'nav-ziel': 'Ziel erreicht', 'nav-entscheidungen': 'Richtige Entscheidungen', 'nav-effizienz': 'Streckeneffizienz' };
 
 export function SimulationPage() {
   const { ds, error } = useDataset();
@@ -33,7 +33,7 @@ export function SimulationPage() {
   const { key: areaKey, area, setKey: setAreaKey } = useArea(ds);
   const { model } = useKnowledge(ds);
   const chosen = useChosenStart(ds);
-  const fixedStart = useMemo(() => (chosen ? { node: chosen.node, label: chosen.sp.name, street: chosen.street } : null), [chosen?.node, chosen?.sp.name, chosen?.street]);
+  const fixedStart = useMemo(() => (chosen ? { node: chosen.node, label: chosen.sp.name, street: chosen.street, point: chosen.sp.point } : null), [chosen?.node, chosen?.sp.name, chosen?.street, chosen?.sp.point]);
   const [withRoute, setWithRoute] = useState(true);
   const hasToken = /^MLY\|/.test(settings.mapillaryToken.trim());
   const [useSV, setUseSV] = useState(settings.photoSource !== 'none');

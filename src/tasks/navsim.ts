@@ -36,7 +36,9 @@ export interface NavTask {
 
 export interface NavOption {
   step: Step;
-  /** Winkel relativ zur Ankunftsrichtung (− links, + rechts) */
+  /** geografische Richtung, in die es an der Kreuzung losgeht (0 = Norden, 90 = Osten …) – unabhängig von der Fahrtrichtung */
+  heading: number;
+  /** Fahrmanöver: Winkel relativ zur Ankunftsrichtung (− links, + rechts) */
   angle: number;
   turn: NavTurn;
   name: string;
@@ -79,6 +81,8 @@ export interface NavState {
   history: NavSnapshot[];
   helps: number;
   undos: number;
+  /** aufgedeckte Orientierungshinweise (ältere Stände: fehlt) */
+  clues?: number;
   status: 'fahrt' | 'ziel' | 'aufgegeben';
 }
 
@@ -307,10 +311,11 @@ export function optionsAt(ds: Dataset, cur: Step, dist?: Float64Array, targets?:
   const moves = [...legal, ...physicalMovesFrom(ds, cur).filter((m) => !ok.has(sid(m)))];
   return moves
     .map((step): NavOption => {
-      const angle = norm(outHeading(ds, step) - inH);
+      const heading = outHeading(ds, step);
+      const angle = norm(heading - inH);
       const e = ds.edges[step.edge];
       const rule = ok.has(sid(step)) ? undefined : ruleOf(ds, cur, step);
-      return { step, angle, turn: turnName(angle), name: ds.edgeName(e), value: dist ? e.len + bestRemaining(ds, step, dist, targets) : NaN, ...(rule ? { rule } : {}) };
+      return { step, heading, angle, turn: turnName(angle), name: ds.edgeName(e), value: dist ? e.len + bestRemaining(ds, step, dist, targets) : NaN, ...(rule ? { rule } : {}) };
     })
     .sort((a, b) => a.angle - b.angle);
 }
@@ -324,7 +329,7 @@ export function turnAroundOption(ds: Dataset, cur: Step, dist?: Float64Array, ta
   if (separatedCarriageway(e)) return null;
   const step = reverse(cur);
   const rule = ruleOf(ds, cur, step);
-  return { step, angle: 180, turn: 'wenden', name: ds.edgeName(e), value: dist ? e.len + bestRemaining(ds, step, dist, targets) : NaN, ...(rule ? { rule } : {}) };
+  return { step, heading: outHeading(ds, step), angle: 180, turn: 'wenden', name: ds.edgeName(e), value: dist ? e.len + bestRemaining(ds, step, dist, targets) : NaN, ...(rule ? { rule } : {}) };
 }
 
 /**
@@ -465,6 +470,9 @@ export const NAV_LEVELS: Record<'nah' | 'mittel' | 'weit', NavLevel> = {
   weit: { min: 3000, max: 6500 },
 };
 
+/** höchstens so weit fährt der Pfeil vom Start bis zur ersten Entscheidung (Meter), wenn es andere Startorte gibt */
+export const MAX_LEAD = 350;
+
 /**
  * Neue Aufgabe: Startpunkt (zufällig im Gebiet oder fest) und eine Zielstraße in passender
  * Fahrentfernung, die nicht schon an der Startstraße liegt.
@@ -478,6 +486,8 @@ export function generateNavTask(ds: Dataset, opts: { area?: AreaFilter | null; l
     if (!st) return null;
     const first: Step = { edge: st.edge.id, forward: st.forward };
     if (!navDrivable(st.edge) || !canTraverse(st.edge, st.forward, 'car-dist')) continue;
+    // Die erste Entscheidung soll nah am Startpunkt liegen – sonst steht der Pfeil weit weg vom genannten Start
+    if (attempt < 9 && pathLength(ds, driveFrom(ds, first, new Set()).steps) > MAX_LEAD) continue;
     // Vorwärts-Suche (Knotenebene) ab dem Ende der Startkante
     const s0 = endNode(ds, first);
     const dist = new Map<number, number>([[s0, st.edge.len]]);
@@ -523,6 +533,8 @@ export function generateNavTask(ds: Dataset, opts: { area?: AreaFilter | null; l
       pool.splice(i, 1);
       const optimal = st.edge.len + distanceToTarget(ds, pick.idx)[sid(first)];
       if (!Number.isFinite(optimal) || optimal > level.max * 1.4) continue;
+      // Ziel ohne eine einzige Entscheidung erreichbar: keine Aufgabe
+      if (driveFrom(ds, first, targetNodes(ds, pick.idx)).stop === 'ziel') continue;
       return { start: first, startStreet: ds.edgeName(st.edge) || 'unbenannte Straße', target: pick.idx, targetName: ds.streets[pick.idx].name, optimal };
     }
   }
@@ -531,6 +543,12 @@ export function generateNavTask(ds: Dataset, opts: { area?: AreaFilter | null; l
 
 // ------------------------------------------------------------------------------------- Zustand
 
+/** Knoten, an dem die Fahrt beginnt (nicht die erste Entscheidungsstelle) */
+export const startNodeOfTask = (ds: Dataset, task: NavTask) => startNode(ds, task.start);
+/** Strecke vom Start bis zur ersten Entscheidung (wird ohne Zutun gefahren) */
+export const leadSteps = (state: NavState): Step[] => state.path.slice(0, state.history[0]?.pathLen ?? state.path.length);
+
+/** Zustand an der ersten Entscheidungsstelle: Bis dorthin gibt es nichts zu entscheiden (Anzeige: `leadSteps`) */
 export function initialNavState(ds: Dataset, task: NavTask, targets: Set<number>): NavState {
   const r = driveFrom(ds, task.start, targets);
   return { cur: r.steps[r.steps.length - 1], path: r.steps, len: pathLength(ds, r.steps), decisions: [], undone: [], history: [], helps: 0, undos: 0, status: r.stop === 'ziel' ? 'ziel' : 'fahrt' };
@@ -640,6 +658,8 @@ export interface NavSummary {
   wrong: number;
   undone: number;
   helps: number;
+  /** aufgedeckte Orientierungshinweise */
+  clues: number;
   undos: number;
   len: number;
   optimal: number;
@@ -652,7 +672,9 @@ export function navSummary(task: NavTask, s: NavState): NavSummary {
   const correct = s.decisions.filter((d) => d.ok).length;
   const reached = s.status === 'ziel';
   const eff = reached ? Math.min(1, task.optimal / Math.max(task.optimal, s.len)) : 0;
-  const penalty = Math.min(0.5, s.helps * 0.1 + s.undos * 0.05);
+  // Orientierungshinweise nennen nie die Richtung an der Kreuzung – sie zählen nur wenig
+  const clues = s.clues ?? 0;
+  const penalty = Math.min(0.5, s.helps * 0.1 + s.undos * 0.05 + clues * 0.03);
   return {
     reached,
     decisions: s.decisions.length,
@@ -660,6 +682,7 @@ export function navSummary(task: NavTask, s: NavState): NavSummary {
     wrong: s.decisions.length - correct,
     undone: s.undone.length,
     helps: s.helps,
+    clues,
     undos: s.undos,
     len: Math.round(s.len),
     optimal: Math.round(task.optimal),
@@ -720,7 +743,7 @@ export function navTotals(attempts: { itemId: string; detail?: Record<string, un
     t.decisions += num(d.decisions);
     t.correct += num(d.correct);
     t.wrong += num(d.wrong);
-    t.helps += num(d.helps);
+    t.helps += num(d.helps) + num(d.clues);
     t.undos += num(d.undos);
     t.len += num(d.len);
   }

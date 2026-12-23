@@ -14,6 +14,7 @@ import { FullscreenButton, MapChrome, type MapChromeValue } from './chrome';
 import type { Dataset } from '../data/dataset';
 import { FLAG_CAR } from '../data/dataset';
 import type { LngLat } from '../geo/geo';
+import { sectorOf } from '../geo/heading';
 import { useIsDark, useSettings } from '../settings/settings';
 import { fetchOnlineStyle, offlineStyle, ROAD_COLORS } from './style';
 
@@ -35,7 +36,11 @@ export interface LabelOverlay {
   p: LngLat;
   text: string;
   tone?: 'ok' | 'bad' | 'info' | 'neutral';
+  /** Richtung auf dem Bildschirm (Grad, 0 = oben), in die das Schild vom Punkt weg zeigt – so verdecken sich Schilder an einer Kreuzung nicht */
+  towards?: number;
 }
+/** Ankerpunkt eines Schilds, das vom Punkt aus nach außen steht (Index = Achtelsektor, 0 = oben) */
+const OUTWARD = ['bottom', 'bottom-left', 'left', 'top-left', 'top', 'top-right', 'right', 'bottom-right'] as const;
 /** Fläche (z. B. Bezirk oder Tipp-Kreis): Multipolygon [Polygon[Ring[Punkt]]] */
 export interface AreaOverlay {
   polys: LngLat[][][];
@@ -102,6 +107,8 @@ function fitTo(map: MLMap, el: HTMLElement | null, f: FitRequest, duration: numb
   map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
   map.fitBounds([[f.b[0], f.b[1]], [f.b[2], f.b[3]]], { padding, maxZoom: f.maxZoom ?? 17, bearing: f.bearing, duration });
 }
+/** Zoom-Knöpfe und Nordpfeil: Das Symbol (styles.css) dreht MapLibre gegen die Kartendrehung – die rote Spitze zeigt immer nach Norden */
+const navControl = (compass: boolean) => new maplibregl.NavigationControl({ showCompass: compass, visualizePitch: false, showZoom: true });
 /** Wartezeit, ob auf einen Tipp ein zweiter folgt (Doppeltipp = Zoom, keine Antwort) */
 const TAP_DELAY = 320;
 
@@ -196,6 +203,7 @@ function roadsGeoJson(ds: Dataset): GeoJSON.FeatureCollection {
 export function MapView(props: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MLMap | null>(null);
+  const navCtl = useRef<{ ctl: maplibregl.NavigationControl; compass: boolean } | null>(null);
   const overlays = useRef(new Map<string, { kind: 'line' | 'point' | 'area'; data: LineOverlay[] | PointOverlay[] | AreaOverlay[] }>());
   const labels = useRef(new Map<string, maplibregl.Marker[]>());
   /** letzter „auf Ausschnitt zoomen“-Wunsch (wird bei Größenänderung kurz danach neu berechnet) */
@@ -318,12 +326,18 @@ export function MapView(props: Props) {
         dragRotate: true,
         pitchWithRotate: false,
         touchPitch: false,
+        locale: {
+          'NavigationControl.ResetBearing': 'Nordpfeil – die rote Spitze zeigt nach Norden. Antippen: Norden nach oben',
+          'NavigationControl.ZoomIn': 'Vergrößern',
+          'NavigationControl.ZoomOut': 'Verkleinern',
+        },
       });
     } catch (e) {
       setMapError(`Die Karte konnte nicht gestartet werden (WebGL nicht verfügbar?): ${(e as Error).message}`);
       return;
     }
-    map.addControl(new maplibregl.NavigationControl({ showCompass: props.compass !== false, visualizePitch: false, showZoom: true }), 'top-right');
+    navCtl.current = { ctl: navControl(props.compass !== false), compass: props.compass !== false };
+    map.addControl(navCtl.current.ctl, 'top-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
     setDragZoomDirection(map, settings.zoomDragUp);
     mapRef.current = map;
@@ -349,7 +363,8 @@ export function MapView(props: Props) {
           const el = document.createElement('div');
           el.className = `map-label tone-${l.tone ?? 'neutral'}`;
           el.textContent = l.text;
-          return new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -8] }).setLngLat(l.p).addTo(map);
+          const place = l.towards === undefined ? { anchor: 'bottom' as const, offset: [0, -8] as [number, number] } : { anchor: OUTWARD[sectorOf(l.towards)] };
+          return new maplibregl.Marker({ element: el, ...place }).setLngLat(l.p).addTo(map);
         });
         labels.current.set(id, markers);
       },
@@ -665,6 +680,16 @@ export function MapView(props: Props) {
       map.touchZoomRotate.disableRotation();
     }
   }, [props.allowRotate]);
+
+  // ---- Nordpfeil ein-/ausblenden (z. B. erst nach der Antwort auf die Frage nach der Himmelsrichtung)
+  useEffect(() => {
+    const map = mapRef.current;
+    const want = props.compass !== false;
+    if (!map || !navCtl.current || navCtl.current.compass === want) return;
+    map.removeControl(navCtl.current.ctl);
+    navCtl.current = { ctl: navControl(want), compass: want };
+    map.addControl(navCtl.current.ctl, 'top-right');
+  }, [props.compass]);
 
   // ---- Zeichenmodus
   useEffect(() => {

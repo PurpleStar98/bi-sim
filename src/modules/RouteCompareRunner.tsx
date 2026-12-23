@@ -6,15 +6,17 @@ import { persistAnswer } from '../learning/answerQueue';
 import { MapView, type MapHandle } from '../map/MapView';
 import { describeRoute, formatDuration } from '../routing/evaluate';
 import { pathGeometry, plausibleRoutes, type Path } from '../routing/graph';
-import { generateRouteTask, type RouteTask } from '../tasks/routeTasks';
+import { generateRouteTask, withOwnStart, type RouteTask } from '../tasks/routeTasks';
 import { lineLength } from '../geo/geo';
 import { DelayedChoices } from '../components/UndoBar';
+import { InfoPanel } from '../components/InfoPanel';
+import { StartNote } from '../components/StreetClues';
 
 const COLORS = ['#1c7ed6', '#7048e8', '#0ca678'];
 const LETTERS = ['A', 'B', 'C'];
 
 /** Routen vergleichen: Welche ist die kürzeste, welche die schnellste? (geschätzte Zeiten aus Tempolimits) */
-export function RouteCompareRunner({ ds, area, onDone, from }: { ds: Dataset; area: AreaFilter | null; onDone?: (score: number) => void; from?: { node: number; label: string } }) {
+export function RouteCompareRunner({ ds, area, onDone, from }: { ds: Dataset; area: AreaFilter | null; onDone?: (score: number) => void; from?: { node: number; label: string; point?: LngLat } }) {
   const [handle, setHandle] = useState<MapHandle | null>(null);
   const [answers, setAnswers] = useState<{ kurz?: number; schnell?: number }>({});
   const t0 = useRef(performance.now());
@@ -22,7 +24,7 @@ export function RouteCompareRunner({ ds, area, onDone, from }: { ds: Dataset; ar
     for (let k = 0; k < 15; k++) {
       const t0: RouteTask | null = generateRouteTask(ds, { difficulty: 2, area, intersectionsOnly: true, from: from ? { node: from.node } : undefined });
       if (!t0) continue;
-      const task = from ? { ...t0, start: { ...t0.start, label: from.label } } : t0;
+      const task = from ? withOwnStart(t0, from) : t0;
       const refs = plausibleRoutes(ds, task.start.node, task.target.node, 3);
       if (refs.length < 2) continue;
       const lens = refs.map((r) => r.len).sort((a, b) => a - b);
@@ -65,9 +67,21 @@ export function RouteCompareRunner({ ds, area, onDone, from }: { ds: Dataset; ar
   }, [done, data, answers, ds]);
 
   if (!data) return <p className="muted">Für dieses Gebiet ließ sich kein Routenvergleich mit unterschiedlichen Routen erzeugen.</p>;
+  const question = answers.kurz === undefined ? 'Welche Route ist am kürzesten?' : answers.schnell === undefined ? 'Welche ist voraussichtlich am schnellsten (Tempolimits, Abbiegen)?' : 'Auflösung';
+  const score = ((answers.kurz === data.shortest ? 1 : 0) + (answers.schnell === data.fastest ? 1 : 0)) / 2;
   return (
     <div className="trainer">
-      <div className="task-bar">
+      <InfoPanel
+        id="aufgabe"
+        title="Vergleich"
+        summary={question}
+        className="task-bar"
+        head={
+          <div className="task-q" data-testid="compare-question">
+            {question}
+          </div>
+        }
+      >
         <div className="route-ends">
           <div>
             <span className="dot" style={{ background: '#2f9e44' }} /> <strong>{data.task.start.label}</strong>
@@ -75,15 +89,30 @@ export function RouteCompareRunner({ ds, area, onDone, from }: { ds: Dataset; ar
           <div>
             <span className="dot" style={{ background: '#e03131' }} /> <strong>{data.task.target.label}</strong>
           </div>
+          <StartNote ds={ds} start={data.task.start} />
         </div>
-        <div className="task-q" data-testid="compare-question">
-          {answers.kurz === undefined ? 'Welche Route ist am kürzesten?' : answers.schnell === undefined ? 'Welche ist voraussichtlich am schnellsten (Tempolimits, Abbiegen)?' : 'Auflösung'}
-        </div>
-      </div>
+      </InfoPanel>
       <MapView ds={ds} onReady={setHandle} className="trainer-map" />
       {!done && <DelayedChoices key={answers.kurz === undefined ? 'kurz' : 'schnell'} options={data.routes.map((_, i) => `Route ${LETTERS[i]}`)} onPick={(_o, i) => setAnswers((a) => (a.kurz === undefined ? { kurz: i } : { ...a, schnell: i }))} />}
       {done && (
-        <div className="sheet" data-testid="compare-feedback">
+        <InfoPanel
+          id="loesung"
+          title="Lösung"
+          summary={`Kürzeste: ${LETTERS[data.shortest]} · Schnellste: ${LETTERS[data.fastest]}`}
+          className="sheet"
+          testId="compare-feedback"
+          head={
+            <div className="sheet-head">
+              <strong>{score === 1 ? 'Beides richtig' : score ? 'Teilweise richtig' : 'Nicht richtig'}</strong>
+              <span>{Math.round(score * 100)} %</span>
+            </div>
+          }
+          footer={
+            <button type="button" className="btn primary block" onClick={() => onDone?.(score)} data-testid="compare-done">
+              Weiter
+            </button>
+          }
+        >
           <ul className="feedback-list">
             <li className={answers.kurz === data.shortest ? 'tone-text-ok' : 'tone-text-bad'}>Kürzeste: Route {LETTERS[data.shortest]} {answers.kurz === data.shortest ? '✓' : `(du: ${LETTERS[answers.kurz!]})`}</li>
             <li className={answers.schnell === data.fastest ? 'tone-text-ok' : 'tone-text-bad'}>Schnellste: Route {LETTERS[data.fastest]} {answers.schnell === data.fastest ? '✓' : `(du: ${LETTERS[answers.schnell!]})`}</li>
@@ -94,10 +123,7 @@ export function RouteCompareRunner({ ds, area, onDone, from }: { ds: Dataset; ar
               </li>
             ))}
           </ul>
-          <button type="button" className="btn primary block" onClick={() => onDone?.(((answers.kurz === data.shortest ? 1 : 0) + (answers.schnell === data.fastest ? 1 : 0)) / 2)} data-testid="compare-done">
-            Weiter
-          </button>
-        </div>
+        </InfoPanel>
       )}
     </div>
   );

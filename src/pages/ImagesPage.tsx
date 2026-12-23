@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useDataset } from '../data/useDataset';
 import { guessProvider, imageKey, loadCorrections, SUB_LABEL, type ImageCorrection } from '../learning/corrections';
 import { kvGet } from '../storage/db';
-import type { SimHistoryEntry } from '../modules/SimulationRunner';
+import type { SimHistoryEntry } from '../learning/simHistory';
 import { ImageCorrectionPanel, type ImageInfo } from '../components/ImageCorrection';
 import { Card, ErrorBox, Loading } from '../components/ui';
 import { Page } from '../components/Layout';

@@ -10,7 +10,7 @@ import { MapView, type MapHandle } from '../map/MapView';
 import { useOrientation } from '../map/useOrientation';
 import { describeRoute, evaluateRoute, formatDuration, type RouteFeedback } from '../routing/evaluate';
 import { nearestNode, pathGeometry, routeVia, shortestPath, type Step } from '../routing/graph';
-import { tipsLocate, tipsRoute } from '../learning/tips';
+import { applyTips, tipDetail, tipsLocate, tipsRoute } from '../learning/tips';
 import { TipButton, TipList, useTips } from '../components/Tips';
 import { drawTips } from '../map/overlays';
 import { matchDrawing } from '../routing/mapMatch';
@@ -21,6 +21,8 @@ import { useSettings } from '../settings/settings';
 import { useKnownLabels } from '../map/useKnownLabels';
 import type { MatchResult } from '../routing/mapMatch';
 import { segmentChain, pathThroughSelection } from '../routing/selection';
+import { InfoPanel } from '../components/InfoPanel';
+import { OWN_GAP, placeStreets, StartNote, StreetCluesPanel, useStreetClues } from '../components/StreetClues';
 
 type InputMode = 'draw' | 'segments' | 'via';
 const REF_COLORS = ['#1c7ed6', '#7048e8', '#0ca678'];
@@ -51,7 +53,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
   const [fb, setFb] = useState<RouteFeedback | null>(null);
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
-  const [found, setFound] = useStepState<{ dist: number; score: number } | null>('route.found', null);
+  const [found, setFound] = useStepState<{ dist: number; score: number; clues?: number } | null>('route.found', null);
   const finding = !!locateTarget && !found;
   const mppAtDraw = useRef(3);
   const t0 = useRef(performance.now());
@@ -64,7 +66,6 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
   // bekannte Straßen beschriften – bei der Zielsuche nicht die Straßen am Ziel
   const targetStreets = useMemo(() => new Set(ds.intersections.find((i) => i.id === task.target.intersectionId)?.s ?? (task.target.street !== undefined ? [task.target.street] : [])), [ds, task]);
   const labels = useKnownLabels(ds, finding ? targetStreets : undefined);
-  const [sheetMin, setSheetMin] = useState(false);
   // Tipps: Zielsuche (Eingrenzung) bzw. Routenplanung (tragende Straßen der schnellsten Route)
   const keyStreets = useMemo(() => {
     const p = shortestPath(ds, task.start.node, task.target.node, 'car-time', { startStep: task.startStep });
@@ -76,6 +77,12 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
   const routeTipList = useMemo(() => (settings.tipsEnabled ? tipsRoute(keyStreets) : []), [settings.tipsEnabled, keyStreets]);
   const routeTips = useTips(routeTipList, `${task.id}:route`, !!fb);
   const tips = finding ? findTips : routeTips;
+  // Lagehinweise zu Ziel- und Startstraße: bei der Zielsuche genutzte zählen dort, spätere bei der Route
+  const clueStreets = useMemo(() => [...placeStreets(ds, task.target, 'Ziel'), ...placeStreets(ds, task.start, 'Start')], [ds, task]);
+  const clues = useStreetClues(ds, clueStreets);
+  const findHelps = [...findTips.used, ...clues.used];
+  const routeClues = clues.used.slice(found?.clues ?? 0);
+  const routeHelps = [...routeTips.used, ...routeClues];
   useEffect(() => {
     if (handle && finding) drawTips(handle, ds, findTips.used, { fit: true });
     else handle?.clear('tips');
@@ -84,7 +91,11 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
 
   // Neue Aufgabe: Eingaben zurücksetzen (nicht erst, wenn die Karte fertig geladen ist –
   // sonst gingen Eingaben verloren, die schon vor dem „load“-Ereignis gemacht wurden)
+  // Beim ersten Anzeigen nicht: eine fortgesetzte Aufgabe behält Zeichnung und gefundenes Ziel.
+  const shownTask = useRef(task);
   useEffect(() => {
+    if (shownTask.current === task) return;
+    shownTask.current = task;
     setStrokes([]);
     setSelected([]);
     setVia([]);
@@ -97,7 +108,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
   useEffect(() => {
     if (!handle) return;
     handle.clear();
-    if (locateTarget) {
+    if (finding) {
       // Ziel noch verborgen: Ausschnitt rund um den Start (2,5 km), unabhängig von der Lage des Ziels
       const pr = new LocalProjection(task.start.point[1], task.start.point[0]);
       handle.fit([pr.toLngLat(-2500, -2500), pr.toLngLat(2500, 2500)], { padding: 10, bearing: handle.map.getBearing() });
@@ -110,6 +121,8 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
     if (!handle) return;
     handle.setPoints('ends', [{ p: task.start.point, color: '#2f9e44', radius: 9 }, ...(finding ? [] : [{ p: task.target.point, color: '#e03131', radius: 9 }])]);
     handle.setLabels('ends', [{ p: task.start.point, text: 'Start', tone: 'ok' }, ...(finding ? [] : [{ p: task.target.point, text: 'Ziel', tone: 'bad' as const }])]);
+    // eigener Startpunkt abseits der befahrbaren Straße: Verbindung zum gespeicherten Punkt zeigen
+    if (task.start.own && haversine(task.start.own, task.start.point) > OWN_GAP) handle.setLines('own-start', [{ coords: [[task.start.own, task.start.point]], color: '#2f9e44', width: 2, dash: [2, 2] }]);
   }, [handle, task, fb, finding]);
 
   // Live-Vorschau: welche Straßen die App in deiner Zeichnung erkennt (eigene Zeichnung, keine Lösung)
@@ -144,11 +157,11 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
     const st = task.target.street !== undefined ? ds.streets[task.target.street] : null;
     const dist = task.target.kind === 'strasse' && st ? ds.distanceToStreet(p, st).dist : haversine(p, task.target.point);
     const raw = scoreFromDistance(dist, 60);
-    const score = findTips.apply(raw);
-    setFound({ dist, score });
+    const score = applyTips(raw, findHelps);
+    setFound({ dist, score, clues: clues.used.length });
     onTargetFound?.(score);
     if (task.target.intersectionId) {
-      persistAnswer({ id: `intersection:${task.target.intersectionId}`, kind: 'intersection', ref: `intersection:${task.target.intersectionId}`, label: task.target.label.replace(/^Kreuzung /, ''), module: 'route', score, ms: performance.now() - t0.current, slowMs: 30000, dedupeKey: answerKey('find'), errorType: score < 0.5 ? 'falsche-gegend' : undefined, detail: findTips.detail(raw) });
+      persistAnswer({ id: `intersection:${task.target.intersectionId}`, kind: 'intersection', ref: `intersection:${task.target.intersectionId}`, label: task.target.label.replace(/^Kreuzung /, ''), module: 'route', score, ms: performance.now() - t0.current, slowMs: 30000, dedupeKey: answerKey('find'), errorType: score < 0.5 ? 'falsche-gegend' : undefined, detail: tipDetail(raw, findHelps) });
     }
     t0.current = performance.now();
     if (handle) {
@@ -216,9 +229,10 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
     const res = evaluateRoute(ds, steps, task.start.node, task.target.node, { ...ctx, startStep: task.startStep });
     res.notes.push(...extraNotes);
     const rawScore = res.score;
-    if (res.score !== null && routeTips.used.length) {
-      res.score = routeTips.apply(res.score);
-      res.notes.push(`Mit ${routeTips.used.length} Tipp(s): ${Math.round(rawScore! * 100)} % → ${Math.round(res.score * 100)} %`);
+    if (res.score !== null && routeHelps.length) {
+      res.score = applyTips(res.score, routeHelps);
+      const what = [routeTips.used.length && `${routeTips.used.length} Tipp(s)`, routeClues.length && `${routeClues.length} Lagehinweis(en)`].filter(Boolean).join(' und ');
+      res.notes.push(`Mit ${what}: ${Math.round(rawScore! * 100)} % → ${Math.round(res.score * 100)} %`);
     }
     const ms = performance.now() - t0.current;
     if (res.score !== null) {
@@ -226,7 +240,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
         id: `route:${task.id}`, kind: 'route', ref: task.id, label: `${task.start.label} → ${task.target.label}`, district: task.district ?? ds.districtOf(task.start.point) ?? undefined,
         module: 'route', score: res.score, ms, slowMs: 240000, dedupeKey: answerKey('route'), errorType: res.score < 0.5 ? (!res.reachedTarget ? 'nicht-erreicht' : res.turnIssues.length || res.onewayViolations.length ? 'route-unfahrbar' : 'umweg') : undefined,
         streets: [...new Set((res.references[0]?.steps ?? []).map((s) => ds.edges[s.edge].street).filter((x) => x >= 0))].filter((i) => (res.references[0]?.steps ?? []).reduce((a, st) => a + (ds.edges[st.edge].street === i ? ds.edges[st.edge].len : 0), 0) >= 150).map((i) => ds.streets[i].id),
-        detail: { input, ratio: res.ratioLen, len: Math.round(res.user.len), ...routeTips.detail(rawScore ?? 0) },
+        detail: { input, ratio: res.ratioLen, len: Math.round(res.user.len), ...tipDetail(rawScore ?? 0, routeHelps) },
       });
       session.log(res.score, ms);
       session.finish().catch((e) => logError('Trainingseinheit speichern', e, { silent: true }));
@@ -257,10 +271,32 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
     t0.current = performance.now();
   };
 
+  /** Streckenangaben unter der Karte: erkannte Straßen bzw. kurze Bedienhilfe */
+  const inputInfo =
+    input === 'draw' && matched?.steps.length
+      ? { title: 'Erkannt', testId: 'match-info', text: `${describeRoute(ds, matched.steps).filter((x) => x.len > 40).map((x) => x.name).slice(0, 5).join(' → ') || '–'}${matched.offRoadShare > 0.25 ? ' · Teile liegen neben Straßen' : ''}` }
+      : input === 'draw'
+        ? { title: 'Zeichnen', testId: 'input-info', text: `Mit einem Finger entlang der Straßen ziehen – mehrere Striche sind möglich.${handle && handle.metersPerPixel() > 6 ? ' Tipp: Weiter hineinzoomen, dann wird es genauer.' : ''}` }
+        : input === 'segments'
+          ? { title: 'Abschnitte', testId: 'input-info', text: `Tippe Straßenabschnitte an (${selected.length})` }
+          : { title: 'Zwischenpunkte', testId: 'input-info', text: `Tippe Zwischenpunkte (${via.length})` };
   const scoreTone = fb?.score == null ? 'neutral' : fb.score >= 0.7 ? 'ok' : fb.score >= 0.45 ? 'warn' : 'bad';
   return (
     <div className={`trainer ${embedded ? 'embedded' : ''}`}>
-      <div className="task-bar">
+      <InfoPanel
+        id="aufgabe"
+        title={finding ? 'Ziel suchen' : 'Route'}
+        summary={finding ? task.target.label : `${task.start.label} → ${task.target.label}`}
+        className="task-bar"
+        head={
+          <div className="task-meta">
+            <span className="pill">{finding ? 'Ziel suchen' : 'Route'}</span>
+            <span className="muted small">Luftlinie {formatDistance(task.straight)}</span>
+            <span className="grow" />
+            {!fb && tips.count > 0 && <TipButton ctl={tips} />}
+          </div>
+        }
+      >
         <div className="route-ends">
           <div>
             <span className="dot" style={{ background: '#2f9e44' }} /> <strong data-testid="route-start">{task.start.label}</strong>
@@ -268,12 +304,8 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
           <div>
             <span className="dot" style={{ background: '#e03131' }} /> <strong data-testid="route-target">{task.target.label}</strong>
           </div>
+          <StartNote ds={ds} start={task.start} />
           {info}
-          {!fb && tips.count > 0 && (
-            <div className="row">
-              <TipButton ctl={tips} />
-            </div>
-          )}
           <TipList ctl={tips} />
           {finding ? (
             <div className="task-hint strong-hint" data-testid="find-hint">
@@ -284,8 +316,9 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
               Ziel gesucht: {found.dist < 60 ? 'gefunden' : `${formatDistance(found.dist)} daneben`} · jetzt die Route planen
             </div>
           ) : (
-            <div className="muted small">Luftlinie {formatDistance(task.straight)} · Plane die Route ohne Navigation.</div>
+            <div className="muted small">Plane die Route ohne Navigation.</div>
           )}
+          {!fb && <StreetCluesPanel ctl={clues} note="Jeder Hinweis zählt als kleine Hilfe (−3 %)." />}
         </div>
         {!fb && !finding && (
           <div className="route-tools">
@@ -305,7 +338,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
             />
           </div>
         )}
-      </div>
+      </InfoPanel>
       <MapView ds={ds} onReady={setHandle} onClick={onClick} drawMode={!fb && !finding && input === 'draw' && drawing} onStroke={onStroke} allowRotate={orient.allowRotate} className="trainer-map" imagery={settings.imagery} streetLabels={labels}>
         <OrientationBar headingLabel={heading != null ? (headingLabel ?? 'Fahrtrichtung') : 'Ziel oben'} onHeading={orient.alignHeading} imagery={settings.imagery} onImagery={(v) => update({ imagery: v })} />
       </MapView>
@@ -317,17 +350,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
               {drawing ? '✏️ Zeichnen – 2 Finger bewegen' : '✋ Nur Karte bewegen'}
             </button>
           )}
-          {input === 'draw' && matched && matched.steps.length > 0 && (
-            <span className="small match-info" data-testid="match-info">
-              Erkannt: {describeRoute(ds, matched.steps).filter((x) => x.len > 40).map((x) => x.name).slice(0, 5).join(' → ') || '–'}
-              {matched.offRoadShare > 0.25 ? ' · Teile liegen neben Straßen' : ''}
-            </span>
-          )}
-          {input === 'draw' && !strokes.length && (
-            <span className="muted small">Mit einem Finger entlang der Straßen ziehen – mehrere Striche sind möglich. {handle && handle.metersPerPixel() > 6 ? 'Tipp: Weiter hineinzoomen, dann wird es genauer.' : ''}</span>
-          )}
-          {input === 'segments' && <span className="muted small">Tippe Straßenabschnitte an ({selected.length})</span>}
-          {input === 'via' && <span className="muted small">Tippe Zwischenpunkte ({via.length})</span>}
+          <InfoPanel id="strecke" title={inputInfo.title} summary={inputInfo.text} className="action-info small" testId={inputInfo.testId} head={<span>{inputInfo.title}: {inputInfo.text}</span>} />
           {hint && input !== 'draw' && (
             <span className="small tone-text-warn" role="status">
               {hint}
@@ -345,14 +368,36 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
         </div>
       )}
       {fb && (
-        <div className={`sheet tone-${scoreTone} ${sheetMin ? 'collapsed' : ''}`} data-testid="route-feedback">
-          <div className="sheet-head">
-            <strong>{fb.verdict}</strong>
-            {fb.score !== null && <span>{Math.round(fb.score * 100)} %</span>}
-            <button type="button" className="icon-btn sheet-toggle" onClick={() => setSheetMin((m) => !m)} aria-expanded={!sheetMin} aria-label={sheetMin ? 'Details zeigen' : 'Details ausblenden (mehr Karte)'} data-testid="sheet-toggle">
-              {sheetMin ? '▴' : '▾'}
-            </button>
-          </div>
+        <InfoPanel
+          id="loesung"
+          title="Lösung"
+          summary={`${fb.verdict}${fb.score !== null ? ` · ${Math.round(fb.score * 100)} %` : ''}`}
+          className={`sheet tone-${scoreTone}`}
+          testId="route-feedback"
+          head={
+            <div className="sheet-head">
+              <strong>{fb.verdict}</strong>
+              {fb.score !== null && <span>{Math.round(fb.score * 100)} %</span>}
+            </div>
+          }
+          footer={
+            <div className="row ip-actions">
+              <button type="button" className="btn" onClick={retry}>
+                Nochmal
+              </button>
+              {onNewTask && (
+                <button type="button" className="btn" onClick={onNewTask}>
+                  Neue Aufgabe
+                </button>
+              )}
+              {onDone && (
+                <button type="button" className="btn primary" onClick={() => onDone(fb)} data-testid="route-done">
+                  Weiter
+                </button>
+              )}
+            </div>
+          }
+        >
           <ul className="feedback-list">
             <li>
               <span className="swatch" style={{ background: '#e8590c' }} /> Deine Route: {formatDistance(fb.user.len)}, ca. {formatDuration(fb.user.time)}
@@ -377,22 +422,7 @@ export function RouteRunner({ ds, task, heading, headingLabel, onDone, onNewTask
               </li>
             )}
           </ul>
-          <div className="row">
-            <button type="button" className="btn" onClick={retry}>
-              Nochmal
-            </button>
-            {onNewTask && (
-              <button type="button" className="btn" onClick={onNewTask}>
-                Neue Aufgabe
-              </button>
-            )}
-            {onDone && (
-              <button type="button" className="btn primary" onClick={() => onDone(fb)} data-testid="route-done">
-                Weiter
-              </button>
-            )}
-          </div>
-        </div>
+        </InfoPanel>
       )}
     </div>
   );

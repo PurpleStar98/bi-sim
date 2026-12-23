@@ -10,6 +10,7 @@ import { tipsFindStreet } from '../learning/tips';
 import { MapView, type MapHandle } from '../map/MapView';
 import { drawTips } from '../map/overlays';
 import { useOrientation } from '../map/useOrientation';
+import { InfoPanel } from '../components/InfoPanel';
 import { Countdown, Hint, OrientationBar } from '../components/ui';
 import { NextButton } from '../components/NextButton';
 import { UndoBar, useDelayedCommit } from '../components/UndoBar';
@@ -223,20 +224,31 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
   const res = entry.res;
   return (
     <div className={`trainer ${embedded ? 'embedded' : ''}`}>
-      <div className="task-bar">
-        <div className="task-meta">
-          <span className="pill">
-            {idx + 1} / {series.n}
-          </span>
-          {timeLimit > 0 && mode === 'sofort' && !reviewing && <Countdown seconds={timeLimit} running={!res} resetKey={idx} onExpire={() => {
+      <InfoPanel
+        id="aufgabe"
+        title={`${idx + 1}/${series.n}`}
+        summary={<>Wo liegt {ds.streetLabel(street)}?</>}
+        className="task-bar"
+        always={
+          timeLimit > 0 && mode === 'sofort' && !reviewing && (
+            <Countdown seconds={timeLimit} running={!res} resetKey={idx} onExpire={() => {
                 // Antwort bereits gegeben (läuft noch in der Bedenkzeit) → sie war rechtzeitig und wird gewertet
                 if (undo.isPending) undo.now();
                 else evaluate(idx, { ...entry, timeout: true, tap: undefined, ms: timeLimit * 1000 });
-              }} />}
-          {mode === 'ende' && !series.evaluated && <span className="muted small">Auswertung am Ende · {answered}/{series.n} beantwortet</span>}
-          <span className="grow" />
-          {!locked && <TipButton ctl={tips} onLongPress={markUnknown} />}
-        </div>
+              }} />
+          )
+        }
+        head={
+          <div className="task-meta">
+            <span className="pill">
+              {idx + 1} / {series.n}
+            </span>
+            {mode === 'ende' && !series.evaluated && <span className="muted small">Auswertung am Ende · {answered}/{series.n} beantwortet</span>}
+            <span className="grow" />
+            {!locked && <TipButton ctl={tips} onLongPress={markUnknown} />}
+          </div>
+        }
+      >
         <SubtaskNav count={series.n} current={idx} frontier={series.frontier} status={status} onGo={series.go} label="Aufgabe" />
         <div className="task-q">
           <span className="muted">Wo liegt</span> <strong data-testid="quiz-street">{ds.streetLabel(street)}</strong>?
@@ -245,7 +257,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
         {!locked && !entry.tap && <Hint testId="tap-hint">Tippe auf die Karte, wo du die Straße vermutest. Danach kurz Zeit für „Rückgängig“ – oder einfach neu tippen.</Hint>}
         {!locked && entry.tap && mode === 'ende' && <div className="task-hint">Deine Antwort (blau) ist gespeichert. Neu tippen ändert sie – bis zur Auswertung.</div>}
         <TipList ctl={tips} />
-      </div>
+      </InfoPanel>
       <MapView ds={ds} onReady={setHandle} onClick={onMapTap} allowRotate={orient.allowRotate} className="trainer-map" imagery={settings.imagery} streetLabels={res ? undefined : labels}>
         <OrientationBar imagery={settings.imagery} onImagery={(v) => update({ imagery: v })} />
       </MapView>
@@ -265,12 +277,29 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
         </div>
       )}
       {res && (
-        <div className={`sheet tone-${toneOf(res.grade)}`} data-testid="quiz-feedback">
+        <InfoPanel
+          id="loesung"
+          title="Lösung"
+          summary={`${res.gradeLabel}${!res.timeout ? ` · ${res.dist < 1 ? 'direkt getroffen' : `${formatDistance(res.dist)} entfernt`}` : ''}`}
+          className={`sheet tone-${toneOf(res.grade)}`}
+          testId="quiz-feedback"
+          head={
           <div className="sheet-head">
             <strong>{res.gradeLabel}</strong>
             {!res.timeout && <span>{res.dist < 1 ? 'direkt getroffen' : `${formatDistance(res.dist)} entfernt`}</span>}
             {res.unknown && <span data-testid="marked-unknown">{again ? 'kommt nach einigen Aufgaben noch einmal' : 'markiert'}</span>}
           </div>
+          }
+          footer={
+            reviewing ? (
+              <button type="button" className="btn primary block" onClick={() => series.go(series.frontier)} data-testid="quiz-current">
+                Zur aktuellen Aufgabe ({series.frontier + 1})
+              </button>
+            ) : (
+              <NextButton key={idx} onNext={next} label={series.isLast ? 'Auswertung' : 'Nächste Straße'} testId="quiz-next" auto={mode === 'sofort'} />
+            )
+          }
+        >
           <ul className="feedback-list">
             <li>
               <span className="swatch" style={{ background: '#2f9e44' }} /> {ds.streetLabel(street)} – {street.d.map((d) => `${d.n}${street.d.length > 1 ? ` (${Math.round(d.s * 100)} %)` : ''}`).join(', ') || 'Bezirk unbekannt'}, {formatDistance(street.len)}
@@ -302,14 +331,7 @@ export function QuizRunner({ ds, streets, area, timeLimit = 0, onDone, embedded,
               </li>
             )}
           </ul>
-          {reviewing ? (
-            <button type="button" className="btn primary block" onClick={() => series.go(series.frontier)} data-testid="quiz-current">
-              Zur aktuellen Aufgabe ({series.frontier + 1})
-            </button>
-          ) : (
-            <NextButton key={idx} onNext={next} label={series.isLast ? 'Auswertung' : 'Nächste Straße'} testId="quiz-next" auto={mode === 'sofort'} />
-          )}
-        </div>
+        </InfoPanel>
       )}
     </div>
   );

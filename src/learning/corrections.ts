@@ -57,7 +57,7 @@ export interface ReevalChange {
 }
 
 /** Teilbewertungen einer Simulation (Schlüssel in attempt.detail) */
-export const SUB_KEYS = ['strasse', 'naechste', 'abbiegen', 'richtung', 'bezirk', 'hauptstrasse', 'position', 'ziel', 'route'] as const;
+export const SUB_KEYS = ['strasse', 'naechste', 'abbiegen', 'danach', 'richtung', 'bezirk', 'hauptstrasse', 'position', 'ziel', 'route'] as const;
 const MOVE_LIMIT = 100; // ab dieser Verschiebung des Aufnahmeorts gelten ortsbezogene Antworten als betroffen
 
 export const imageKey = (provider: string | undefined, id: string) => `${provider ?? guessProvider(id)}:${id}`;
@@ -127,10 +127,10 @@ export function reevaluateAttempt(ds: Dataset, a: Attempt, c: ImageCorrection): 
   const corrStreet = streetChanged ? ds.streets.find((s) => s.id === c.corrected.streetId) : undefined;
   const moved = c.corrected.point ? haversine(c.corrected.point, d.image?.point ?? c.original.point) : 0;
   if (c.reevaluate) {
-    if (c.corrected.unusable) ['strasse', 'richtung', 'naechste', 'abbiegen'].forEach(drop);
-    if (c.corrected.headingWrong) ['richtung', 'naechste', 'abbiegen'].forEach(drop);
+    if (c.corrected.unusable) ['strasse', 'richtung', 'naechste', 'abbiegen', 'danach'].forEach(drop);
+    if (c.corrected.headingWrong) ['richtung', 'naechste', 'abbiegen', 'danach'].forEach(drop);
     if (streetChanged) {
-      ['naechste', 'abbiegen'].forEach(drop);
+      ['naechste', 'abbiegen', 'danach'].forEach(drop);
       if ('strasse' in subs) {
         const given = d.answers?.strasse;
         if (given !== undefined && corrStreet) {
@@ -275,4 +275,4 @@ export async function reapplyAllCorrections(ds: Dataset) {
 }
 
 /** Text für eine Teilbewertung */
-export const SUB_LABEL: Record<string, string> = { strasse: 'Straße', naechste: 'Querstraße', abbiegen: 'Abbiegen', richtung: 'Himmelsrichtung', bezirk: 'Bezirk', hauptstrasse: 'Hauptstraße', position: 'Position', ziel: 'Ziel', route: 'Route' };
+export const SUB_LABEL: Record<string, string> = { strasse: 'Straße', naechste: 'Querstraße', abbiegen: 'Abbiegen', danach: 'Übernächste Straße', richtung: 'Himmelsrichtung', bezirk: 'Bezirk', hauptstrasse: 'Hauptstraße', position: 'Position', ziel: 'Ziel', route: 'Route' };

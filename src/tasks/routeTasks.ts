@@ -1,7 +1,7 @@
 /** Erzeugung von Routenaufgaben (Start/Ziel) und Simulations-Startpunkten aus dem Straßennetz. */
 import type { Dataset, Edge, Street } from '../data/dataset';
 import { FLAG_CAR, FLAG_MAIN, FLAG_ONEWAY, FLAG_ONEWAY_REV } from '../data/dataset';
-import { bearing, haversine, pointAlong, type LngLat } from '../geo/geo';
+import { bearing, haversine, nearestOnLine, pointAlong, type LngLat } from '../geo/geo';
 import { shuffle } from '../learning/quiz';
 import { shortestPath, type Step } from '../routing/graph';
 import type { AreaFilter } from '../data/areas';
@@ -13,6 +13,8 @@ export interface Place {
   point: LngLat;
   intersectionId?: string;
   street?: number; // bei kind 'strasse'
+  /** eigener Startpunkt: gespeicherter Punkt (die Route beginnt an der nächsten befahrbaren Stelle `point`) */
+  own?: LngLat;
 }
 export interface RouteTask {
   id: string;
@@ -22,6 +24,11 @@ export interface RouteTask {
   district?: string | null;
   /** aktuelle Position/Fahrtrichtung (Simulation): Route muss in diese Richtung beginnen */
   startStep?: Step;
+}
+
+/** Aufgabe am eigenen Startpunkt: Name als Bezeichnung, gespeicherter Punkt für die Anzeige des Abstands */
+export function withOwnStart(t: RouteTask, own: { label: string; point?: LngLat }): RouteTask {
+  return { ...t, start: { ...t.start, label: own.label, own: own.point } };
 }
 
 export const ROUTE_DISTANCES: Record<1 | 2 | 3, [number, number]> = { 1: [700, 1800], 2: [1800, 3800], 3: [3800, 8000] };
@@ -118,42 +125,80 @@ export function headingOnEdge(e: Edge, along: number, forward: boolean): number 
   return forward ? h : (h + 180) % 360;
 }
 
-export function pickSimStart(ds: Dataset, opts: { area?: AreaFilter | null; avoid?: LngLat[]; rng?: () => number; minAvoidDist?: number }): SimStart | null {
+/** Startort für eine Simulation: zufällig im Gebiet, mit Abstand zu den letzten Startorten */
+export function pickSimStart(
+  ds: Dataset,
+  opts: {
+    area?: AreaFilter | null;
+    /** letzte Startorte, älteste zuerst */
+    avoid?: LngLat[];
+    rng?: () => number;
+    minAvoidDist?: number;
+    /** zusätzliche Bewertung eines Startorts: 0 = gut, je größer, desto ungünstiger */
+    penalty?: (s: SimStart) => number;
+  },
+): SimStart | null {
   const rng = opts.rng ?? Math.random;
   const avoid = opts.avoid ?? [];
   const minD = opts.minAvoidDist ?? 400;
   const edges = ds.edges.filter((e) => e.street >= 0 && e.flags & FLAG_CAR && e.flags & FLAG_MAIN && e.len >= 60 && e.cls !== 'service' && (!opts.area || opts.area.hasEdge(e)));
+  if (!edges.length) return null;
+  let best: { s: SimStart; bad: number } | null = null;
   for (let i = 0; i < 80; i++) {
     const e = edges[Math.floor(rng() * edges.length)];
-    if (!e) return null;
     const along = e.len * (0.3 + rng() * 0.4);
     const point = pointAlong(e.coords, along);
-    if (avoid.some((p) => haversine(p, point) < minD) && i < 70) continue;
     let forward = rng() < 0.5;
     // nicht in eine Sackgasse hineinstarten, wenn die Gegenrichtung möglich ist
     if (ds.adj[forward ? e.to : e.from].length <= 1) forward = !forward;
     if (e.flags & FLAG_ONEWAY) forward = true;
     if (e.flags & FLAG_ONEWAY_REV) forward = false;
-    return { edge: e, point, heading: headingOnEdge(e, along, forward), forward, street: ds.streets[e.street], aheadNode: forward ? e.to : e.from, headingSource: 'strasse' };
+    const s: SimStart = { edge: e, point, heading: headingOnEdge(e, along, forward), forward, street: ds.streets[e.street], aheadNode: forward ? e.to : e.from, headingSource: 'strasse' };
+    // Wie kürzlich war dieser Ort schon dran? (0 = gar nicht; in kleinen Gebieten gewinnt der am längsten zurückliegende)
+    let bad = 0;
+    for (let k = avoid.length - 1; k >= 0 && !bad; k--) if (haversine(avoid[k], point) < minD) bad = k + 1;
+    if (opts.penalty && (!best || bad < best.bad)) bad += opts.penalty(s);
+    if (!bad) return s;
+    if (!best || bad < best.bad) best = { s, bad };
   }
-  return null;
+  return best?.s ?? null;
+}
+
+/** Kreuzung bzw. Einmündung voraus, an der (mindestens) eine noch nicht genannte Straße abgeht */
+export interface AheadCrossing {
+  /** hier erstmals erreichte andere Straßen (Index in ds.streets) */
+  streets: number[];
+  node: number;
+  /** Strecke vom Startpunkt bis hier (Meter) */
+  dist: number;
+  /** letzter befahrener Schritt bis zur Kreuzung */
+  via: { edge: number; forward: boolean };
 }
 
 /**
- * Welche andere benannte Straße erreicht man als Nächstes, wenn man der Straße in Fahrtrichtung folgt?
- * Liefert null, wenn das nicht eindeutig bestimmbar ist.
+ * Welche anderen benannten Straßen erreicht man der Reihe nach, wenn man der Straße in Fahrtrichtung folgt?
+ * Jede Straße kommt nur einmal vor – auch wenn sie an mehreren Knoten anliegt (getrennte Fahrbahnen, versetzte
+ * Kreuzung, Ringstraße). Die Liste endet, sobald der weitere Verlauf nicht mehr eindeutig ist.
  */
-export function nextCrossing(ds: Dataset, start: SimStart): { streets: number[]; node: number; dist: number } | null {
+export function crossingsAhead(ds: Dataset, start: SimStart, max = 1, maxDist = 2500): AheadCrossing[] {
+  const out: AheadCrossing[] = [];
+  const along = nearestOnLine(start.point, start.edge.coords).along;
+  let dist = Math.max(0, start.forward ? start.edge.len - along : along);
   let node = start.aheadNode;
-  let prevEdge = start.edge;
-  let dist = 0;
+  let via = { edge: start.edge.id, forward: start.forward };
   const cur = start.street.idx;
-  for (let k = 0; k < 30 && dist < 2500; k++) {
+  const seen = new Set([start.street.name]);
+  for (let k = 0; k < 60 && dist < maxDist; k++) {
+    const prevEdge = ds.edges[via.edge];
     const incident = ds.adj[node].map((i) => ds.edges[i]);
-    const others = [...new Set(incident.filter((e) => e.street >= 0 && e.street !== cur && ds.streets[e.street].name !== start.street.name).map((e) => e.street))];
-    if (others.length) return { streets: others, node, dist };
+    const others = [...new Set(incident.filter((e) => e.street >= 0 && e.street !== cur && !seen.has(ds.streets[e.street].name)).map((e) => e.street))];
+    if (others.length) {
+      out.push({ streets: others, node, dist, via });
+      if (out.length >= max) break;
+      for (const o of others) seen.add(ds.streets[o].name);
+    }
     // geradeaus auf derselben Straße weiter
-    const inB = bearing(prevEdge.from === node ? prevEdge.coords[1] : prevEdge.coords[prevEdge.coords.length - 2], ds.nodes[node]);
+    const inB = bearing(via.forward ? prevEdge.coords[prevEdge.coords.length - 2] : prevEdge.coords[1], ds.nodes[node]);
     const cont = incident
       .filter((e) => e.id !== prevEdge.id && e.street === cur)
       .map((e) => {
@@ -163,10 +208,18 @@ export function nextCrossing(ds: Dataset, start: SimStart): { streets: number[];
         return { e, fwd, diff };
       })
       .sort((a, b) => a.diff - b.diff)[0];
-    if (!cont || cont.diff > 60) return null;
+    if (!cont || cont.diff > 60) break;
     dist += cont.e.len;
-    prevEdge = cont.e;
+    via = { edge: cont.e.id, forward: cont.fwd };
     node = cont.fwd ? cont.e.to : cont.e.from;
   }
-  return null;
+  return out;
+}
+
+/**
+ * Welche andere benannte Straße erreicht man als Nächstes, wenn man der Straße in Fahrtrichtung folgt?
+ * Liefert null, wenn das nicht eindeutig bestimmbar ist.
+ */
+export function nextCrossing(ds: Dataset, start: SimStart): AheadCrossing | null {
+  return crossingsAhead(ds, start, 1)[0] ?? null;
 }

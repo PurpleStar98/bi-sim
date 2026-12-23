@@ -7,7 +7,7 @@ import { isDue } from '../learning/srs';
 import { RouteRunner } from '../modules/RouteRunner';
 import { MentalRouteRunner } from '../modules/MentalRouteRunner';
 import { RouteCompareRunner } from '../modules/RouteCompareRunner';
-import { generateRouteTask, placeForNode, ROUTE_DISTANCES, type RouteTask } from '../tasks/routeTasks';
+import { generateRouteTask, placeForNode, ROUTE_DISTANCES, withOwnStart, type RouteTask } from '../tasks/routeTasks';
 import { ErrorBox, Loading, Segmented } from '../components/ui';
 import { Page } from '../components/Layout';
 import { AreaSelect, useArea } from '../components/AreaSelect';
@@ -54,7 +54,7 @@ export function RoutePage() {
           ? generateRouteTask(ds, { difficulty, from, area: buildAreaFilter(ds, { name: toD, districts: [toD], polygons: [] }, `d:${toD}`), intersectionsOnly: true, range: [300, 20000] })
           : // Ziel immer im Trainingsgebiet – kein Ausweichen auf ganz Bielefeld; ggf. größere Entfernung zulassen
             (generateRouteTask(ds, { difficulty, area, from, intersectionsOnly: mode === 'kopf' }) ?? generateRouteTask(ds, { difficulty, area, from, intersectionsOnly: mode === 'kopf', range: [300, 20000] }));
-      if (t) t = { ...t, start: { ...t.start, label: chosen.sp.name } };
+      if (t) t = withOwnStart(t, { label: chosen.sp.name, point: chosen.sp.point });
     } else t = mode === 'bezirke' ? generateRouteTask(ds, { difficulty, districts: [fromD, toD] }) : generateRouteTask(ds, { difficulty, area, intersectionsOnly: mode === 'kopf' });
     if (!t) setInfo('Für diese Auswahl wurde keine passende Aufgabe gefunden. Wähle eine geringere Entfernung oder einen anderen Bezirk.');
     setTask(t);
@@ -70,7 +70,7 @@ export function RoutePage() {
     setTask({ id: due.ref, start, target, straight: haversine(start.point, target.point), district: due.district });
   };
 
-  if (compare) return <RouteCompareRunner key={compare} ds={ds} area={area} from={chosen ? { node: chosen.node, label: chosen.sp.name } : undefined} onDone={() => setCompare(0)} />;
+  if (compare) return <RouteCompareRunner key={compare} ds={ds} area={area} from={chosen ? { node: chosen.node, label: chosen.sp.name, point: chosen.sp.point } : undefined} onDone={() => setCompare(0)} />;
   if (R.run) {
     const { task, mode: m, locateTarget: lt } = R.run.payload;
     return (

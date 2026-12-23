@@ -4,26 +4,36 @@
  * Rückgängig, Tipps) und Auswertung. Der Zwischenstand wird bei jedem Schritt gespeichert.
  * Links, rechts, geradeaus und Wenden sind überall wählbar, wo es die Straße gibt – auch gegen
  * Einbahnstraßen/Abbiegeverbote der Kartendaten (mit ⚠ markiert, wird vermerkt, kein Fehler).
+ *
+ * Drei Angaben je Möglichkeit, bewusst getrennt:
+ *  - Himmelsrichtung (`heading`) → fester Platz im Richtungsfeld (Norden oben, Osten rechts …)
+ *  - Straße (`name`)             → Beschriftung
+ *  - Fahrmanöver (`turn`, relativ zur Ankunftsrichtung) und Kartenregel (`rule`) → Zusatzzeile
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FLAG_ROUNDABOUT, type Dataset } from '../data/dataset';
 import type { AreaFilter } from '../data/areas';
 import { MapView, type MapHandle } from '../map/MapView';
+import { CompassRose } from '../components/CompassRose';
+import { InfoPanel } from '../components/InfoPanel';
+import { OWN_GAP, StreetCluesPanel, useStreetClues, type ClueStreet } from '../components/StreetClues';
 import { OrientationBar, pct } from '../components/ui';
 import { NameInput } from '../components/NameInput';
 import { useAnswerKey, useStepState } from '../components/StepMemory';
 import { persistAnswer } from '../learning/answerQueue';
 import { useSessionLog } from '../learning/session';
 import { logError } from '../storage/errorLog';
-import { bearing, compassName, formatDistance, pointAlong, type LngLat } from '../geo/geo';
+import { bearing, compassName, formatDistance, haversine, pointAlong, type LngLat } from '../geo/geo';
 import { pathGeometry, type Step } from '../routing/graph';
 import { onStreet, theStreet } from '../data/grammar';
+import { bySector, COMPASS8, COMPASS_ABBR, COMPASS_ARROW, sectorOf } from '../geo/heading';
+import { placeText } from '../learning/streetClues';
 import { simStartAt } from '../data/startPoints';
 import { useSettings } from '../settings/settings';
 import {
-  NAV_LEVELS, applyMove, directionToTarget, distanceToTarget, driveFrom, endNode, generateNavTask, idealPath, inHeading, initialNavState, navSummary, optionLabel, optionLabels, optionsAt,
-  planStraightCrossings, planStraightUntil, ruleText, stepsBackToPreviousStreet, targetNodes, turnAroundOption, turnArrow, turnName, undoMove,
-  type NavDecision, type NavOption, type NavState, type NavTask,
+  NAV_LEVELS, applyMove, directionToTarget, distanceToTarget, driveFrom, endNode, generateNavTask, idealPath, inHeading, initialNavState, leadSteps, navSummary, optionLabel, optionLabels, optionsAt, outHeading, pathLength,
+  planStraightCrossings, planStraightUntil, ruleText, startNodeOfTask, stepsBackToPreviousStreet, targetNodes, turnAroundOption, turnArrow, turnName, undoMove,
+  type NavDecision, type NavOption, type NavRule, type NavState, type NavTask,
 } from '../tasks/navsim';
 
 export type NavLevelKey = keyof typeof NAV_LEVELS;
@@ -34,7 +44,7 @@ interface Props {
   level: NavLevelKey;
   /** Straßennamen an Abzweigen und der aktuellen Straße anzeigen */
   names: boolean;
-  fixedStart?: { node: number; label: string } | null;
+  fixedStart?: { node: number; label: string; point?: LngLat } | null;
   embedded?: boolean;
   onDone: (avg: number | null, scores?: Record<string, number>) => void;
   onNext?: (avg: number | null, scores?: Record<string, number>) => void;
@@ -42,8 +52,8 @@ interface Props {
 
 const coordsOf = (ds: Dataset, s: Step): LngLat[] => (s.forward ? ds.edges[s.edge].coords : ds.edges[s.edge].coords.slice().reverse());
 const norm = (a: number) => ((a + 540) % 360) - 180;
-/** Pfeil im unteren Drittel: mehr Strecke voraus sichtbar */
-const lookAhead = (h: MapHandle) => ({ top: Math.round(h.map.getContainer().clientHeight * 0.36), bottom: 0, left: 0, right: 0 });
+/** Fahrtrichtung oben: Pfeil im unteren Drittel (mehr Strecke voraus); Norden oben: Pfeil in der Mitte */
+const lookAhead = (h: MapHandle, headingUp: boolean) => ({ top: headingUp ? Math.round(h.map.getContainer().clientHeight * 0.36) : 0, bottom: 0, left: 0, right: 0 });
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onDone, onNext }: Props) {
@@ -81,9 +91,20 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
   const dist = useMemo(() => (task ? distanceToTarget(ds, task.target) : null), [ds, task]);
   const targets = useMemo(() => (task ? targetNodes(ds, task.target) : null), [ds, task]);
 
+  /** neu begonnen (nicht fortgesetzt): die Fahrt vom Start bis zur ersten Entscheidung wird gezeigt */
+  const fresh = useRef(false);
   useEffect(() => {
-    if (task && targets && !state) setState(initialNavState(ds, task, targets));
+    if (!task || !targets || state) return;
+    fresh.current = true;
+    setState(initialNavState(ds, task, targets));
   }, [task, targets, state, ds, setState]);
+
+  // Startort: dort beginnt die Fahrt – die erste Entscheidung kann ein Stück weiter liegen
+  const lead = useMemo(() => (state ? pathLength(ds, leadSteps(state)) : 0), [ds, state]);
+  const startAt = task ? ds.nodes[startNodeOfTask(ds, task)] : null;
+  const own = fixedStart && task && fixedStart.node === startNodeOfTask(ds, task) ? fixedStart : null;
+  const ownGap = own?.point && startAt ? haversine(own.point, startAt) : 0;
+  const startText = task ? placeText(ds, startNodeOfTask(ds, task), task.startStreet === 'unbenannte Straße' ? '' : task.startStreet) : '';
 
   const options = useMemo(() => (state && dist && targets && state.status === 'fahrt' ? optionsAt(ds, state.cur, dist, targets) : []), [ds, state, dist, targets]);
   const turnAround = useMemo(() => (state && dist && targets && state.status === 'fahrt' ? turnAroundOption(ds, state.cur, dist, targets) : null), [ds, state, dist, targets]);
@@ -105,6 +126,22 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
   const deadEnd = !!state && state.status === 'fahrt' && options.length === 0;
   const back = state ? stepsBackToPreviousStreet(ds, state) : null;
 
+  /** feste Plätze: Möglichkeiten nach geografischer Richtung (Index in options, -1 = Wenden) */
+  const cells = useMemo(() => {
+    const all = options.map((o, i) => ({ i, heading: o.heading }));
+    if (turnAround) all.push({ i: -1, heading: turnAround.heading });
+    return bySector(all, (x) => x.heading);
+  }, [options, turnAround]);
+
+  // Lagehinweise: Zielstraße, dazu die Straßen an dieser Kreuzung (wenn Namen angezeigt werden)
+  const clueStreets = useMemo<ClueStreet[]>(() => {
+    if (!task) return [];
+    const here = names ? options.map((o) => ds.edges[o.step.edge].street).filter((x) => x >= 0) : [];
+    return [{ street: task.target, role: 'Ziel' }, ...here.map((street) => ({ street, role: 'Abzweig' }))];
+  }, [task, options, names, ds]);
+  const clues = useStreetClues(ds, clueStreets, { from: here, onReveal: () => setState((s) => (s ? { ...s, clues: (s.clues ?? 0) + 1 } : s)) });
+  const headingUp = settings.navHeadingUp;
+
   // ------------------------------------------------------------------ Karte: Pfeil, Strecke, Kamera
   const drawStatic = useCallback(
     (h: MapHandle, s: NavState, center: boolean) => {
@@ -112,9 +149,9 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
       const p = ds.nodes[endNode(ds, s.cur)];
       const hd = inHeading(ds, s.cur);
       h.setArrow('nav', p, hd);
-      if (center) h.map.jumpTo({ center: p, bearing: hd, zoom: Math.max(h.map.getZoom(), 15.6), padding: lookAhead(h) });
+      if (center) h.map.jumpTo({ center: p, bearing: headingUp ? hd : 0, zoom: Math.max(h.map.getZoom(), 15.6), padding: lookAhead(h, headingUp) });
     },
-    [ds],
+    [ds, headingUp],
   );
 
   // Erstes Zeichnen (auch nach dem Fortsetzen)
@@ -122,8 +159,48 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
   useEffect(() => {
     if (!handle || !state || placed.current) return;
     placed.current = true;
-    drawStatic(handle, state, true);
+    if (!fresh.current || !startAt || state.status !== 'fahrt') {
+      drawStatic(handle, state, true);
+      return;
+    }
+    // neue Aufgabe: am tatsächlichen Start beginnen und sichtbar bis zur ersten Entscheidung fahren
+    fresh.current = false;
+    const first = state.path[0];
+    const hd = outHeading(ds, first);
+    handle.setArrow('nav', startAt, hd);
+    handle.map.jumpTo({ center: startAt, bearing: headingUp ? hd : 0, zoom: Math.max(handle.map.getZoom(), 15.6), padding: lookAhead(handle, headingUp) });
+    moving.current = true;
+    setBusy(true);
+    const go = async () => {
+      if (!reducedMotion()) await new Promise((r) => setTimeout(r, 900));
+      if (!alive.current) return;
+      try {
+        await animate(handle, { ...state, path: [] }, state.path, state);
+      } finally {
+        moving.current = false;
+        if (alive.current) setBusy(false);
+      }
+    };
+    void go();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handle, state, drawStatic]);
+
+  // Startmarkierung bleibt während der ganzen Fahrt sichtbar (dazu der gespeicherte eigene Punkt, falls abseits)
+  useEffect(() => {
+    if (!handle || !startAt) return;
+    handle.setPoints('nav-start', [{ p: startAt, color: '#2f9e44', radius: 8 }]);
+    handle.setLabels('nav-start', [{ p: startAt, text: own ? `Start: ${own.label}` : 'Start', tone: 'ok' }]);
+    if (own?.point && ownGap > OWN_GAP) handle.setLines('nav-own', [{ coords: [[own.point, startAt]], color: '#2f9e44', width: 2, dash: [2, 2] }]);
+    else handle.clear('nav-own');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handle, startAt?.[0], startAt?.[1], own?.label, ownGap]);
+
+  // Umschalten der Kartenausrichtung (Norden oben ↔ Fahrtrichtung oben)
+  const toggleHeading = () => {
+    const up = !headingUp;
+    update({ navHeadingUp: up });
+    if (handle && here && !moving.current) handle.map.easeTo({ center: here, bearing: up ? heading : 0, duration: 400, padding: lookAhead(handle, up) });
+  };
 
   // Abzweige mit Namen beschriften (wie Straßenschilder)
   useEffect(() => {
@@ -134,22 +211,24 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
     }
     handle.setLabels(
       'nav-opts',
-      options.filter((o) => o.name).map((o) => ({ p: pointAlong(coordsOf(ds, o.step), Math.min(55, ds.edges[o.step.edge].len * 0.7)), text: `${turnArrow(o.turn)} ${o.name}${o.rule ? ' ⚠' : ''}`, tone: o.rule ? ('neutral' as const) : ('info' as const) })),
+      options.filter((o) => o.name).map((o) => ({ p: pointAlong(coordsOf(ds, o.step), Math.min(55, ds.edges[o.step.edge].len * 0.7)), text: `${headingUp ? turnArrow(o.turn) : COMPASS_ARROW[sectorOf(o.heading)]} ${o.name}${o.rule ? ' ⚠' : ''}`, tone: o.rule ? ('neutral' as const) : ('info' as const), towards: o.heading - (headingUp ? heading : 0) })),
     );
-  }, [handle, options, names, busy, state, ds]);
+  }, [handle, options, names, busy, state, ds, headingUp, heading]);
 
-  useEffect(
-    () => () => {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
       if (anim.current !== null) cancelAnimationFrame(anim.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
-  /** Pfeil entlang der neuen Schritte bewegen; Kamera folgt mit Fahrtrichtung oben */
+  /** Pfeil entlang der neuen Schritte bewegen; die Kamera folgt (Norden oben, auf Wunsch Fahrtrichtung oben) */
   const animate = (h: MapHandle, prev: NavState, added: Step[], next: NavState) => {
     const coords = pathGeometry(ds, added);
     const total = added.reduce((a, s) => a + ds.edges[s.edge].len, 0);
-    h.setLines('nav-path', [{ coords: [pathGeometry(ds, prev.path)], color: '#4c6ef5', width: 5, opacity: 0.75, casing: true }]);
+    h.setLines('nav-path', prev.path.length ? [{ coords: [pathGeometry(ds, prev.path)], color: '#4c6ef5', width: 5, opacity: 0.75, casing: true }] : []);
     if (reducedMotion() || total < 1 || coords.length < 2) {
       drawStatic(h, next, true);
       return Promise.resolve();
@@ -167,9 +246,9 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
         const behind = pointAlong(coords, Math.max(0, d - 12));
         const b = bearing(behind, ahead);
         // Kamera dreht weich mit (keine Sprünge an Knicken)
-        lastBearing = lastBearing + norm(b - lastBearing) * 0.18;
+        lastBearing = headingUp ? lastBearing + norm(b - lastBearing) * 0.18 : 0;
         h.setArrow('nav', p, b);
-        h.map.jumpTo({ center: p, bearing: lastBearing, padding: lookAhead(h) });
+        h.map.jumpTo({ center: p, bearing: lastBearing, padding: lookAhead(h, headingUp) });
         if (t < 1) anim.current = requestAnimationFrame(frame);
         else {
           anim.current = null;
@@ -308,7 +387,7 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
       id: `route:nav:${street.id}`, kind: 'route', ref: street.id, label: `Navigation ${toLabel(task)}`, district: street.d[0]?.n, module: 'simulation',
       score: summary.score, ms: since(t0.current), slowMs: 600000, dedupeKey: answerKey('nav'), errorType: !summary.reached ? 'nicht-erreicht' : summary.wrong ? 'umweg' : undefined,
       streets: [street.id],
-      detail: { nav: 1, reached: summary.reached, decisions: summary.decisions, correct: summary.correct, wrong: summary.wrong, undone: summary.undone, helps: summary.helps, undos: summary.undos, overrides: summary.overrides, len: summary.len, optimal: summary.optimal, level },
+      detail: { nav: 1, reached: summary.reached, decisions: summary.decisions, correct: summary.correct, wrong: summary.wrong, undone: summary.undone, helps: summary.helps, clues: summary.clues, undos: summary.undos, overrides: summary.overrides, len: summary.len, optimal: summary.optimal, level },
     });
     session.log(summary.score, since(t0.current));
     session.finish().catch((e) => logError('Trainingseinheit speichern', e, { silent: true }));
@@ -325,18 +404,85 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
   if (task === undefined || (task && (!state || !dist))) return <div className="loading">Suche ein Ziel und berechne das Straßennetz …</div>;
   if (!task || !state) return <p className="muted">Im gewählten Gebiet ließ sich keine passende Navigationsaufgabe erzeugen. Wähle ein größeres Gebiet oder eine andere Entfernung.</p>;
 
+  const ruleHint = (
+    <p className="muted small nav-rule-hint" data-testid="nav-rule-hint">
+      ⚠ = laut Kartendaten nicht erlaubt – trotzdem wählbar; wird vermerkt, zählt nicht als Fehler.
+    </p>
+  );
+  /** Möglichkeit an ihrem festen Platz: Straße (oder Manöver), darunter Fahrmanöver und ggf. Kartenregel */
+  const optionButton = (i: number, sec: number) => {
+    const o = options[i];
+    const named = names && !!o.name;
+    return (
+      <button
+        key={`${o.step.edge}-${o.step.forward}`}
+        type="button"
+        className={`btn choice nav-opt ${showBest && i === bestIdx ? 'best' : ''} ${o.rule ? 'rule' : ''}`}
+        disabled={busy}
+        onClick={() => choose(i)}
+        title={o.rule ? `${cap(ruleNote(o))} – trotzdem wählbar` : undefined}
+        aria-label={`${COMPASS8[sec]}: ${labels[i]}${o.rule ? ` (${ruleNote(o)})` : ''}`}
+        data-testid={`nav-opt-${i}`}
+        data-rule={o.rule ?? ''}
+        data-dir={COMPASS_ABBR[sec]}
+      >
+        <span className="nav-opt-name">{named ? o.name : cap(labels[i])}</span>
+        <small className="nav-opt-sub">
+          <b>{COMPASS_ABBR[sec]}</b>
+          {named ? ` · ${o.turn}` : ''}
+          {o.rule && <span className="nav-rule"> · ⚠ {RULE_SHORT[o.rule]}</span>}
+        </small>
+      </button>
+    );
+  };
+  const turnButton = (sec: number) => {
+    const t = turnAround!;
+    return (
+      <button
+        key="wenden"
+        type="button"
+        className={`btn choice nav-opt nav-turn ${t.rule ? 'rule' : ''}`}
+        disabled={busy}
+        onClick={wenden}
+        title={t.rule ? `Wenden: ${ruleNote(t)} – trotzdem wählbar` : 'Hier wenden'}
+        aria-label={`${COMPASS8[sec]}: Wenden${t.rule ? ` (${ruleNote(t)})` : ''}`}
+        data-testid={deadEnd ? 'nav-deadend-turn' : 'nav-turn'}
+        data-rule={t.rule ?? ''}
+        data-dir={COMPASS_ABBR[sec]}
+      >
+        <span className="nav-opt-name">↶ Wenden</span>
+        <small className="nav-opt-sub">
+          <b>{COMPASS_ABBR[sec]}</b>
+          {t.rule ? <span className="nav-rule"> · ⚠ {RULE_SHORT[t.rule]}</span> : ' · zurück'}
+        </small>
+      </button>
+    );
+  };
+
   return (
     <div className={`trainer navsim ${embedded ? 'embedded' : ''}`} data-testid="navsim">
-      <div className="task-bar">
-        <div className="task-meta">
-          <span className="pill">Navigation</span>
-          <span className="muted small" data-testid="nav-stats">
-            {formatDistance(state.len)} · {state.decisions.length} Entsch. ({state.decisions.filter((d) => d.ok).length} ✓) · Hilfen {state.helps} · ↶ {state.undos}
-            {overrides > 0 && <span title="Kartenregeln übergangen"> · ⚠ {overrides}</span>}
-          </span>
-        </div>
+      <InfoPanel
+        id="aufgabe"
+        title="Ziel"
+        summary={task.targetName}
+        className="task-bar"
+        head={
+          <div className="task-meta">
+            <span className="muted small" data-testid="nav-stats">
+              {formatDistance(state.len)} · {state.decisions.length} Entsch. ({state.decisions.filter((d) => d.ok).length} ✓) · Hilfen {state.helps + (state.clues ?? 0)} · ↶ {state.undos}
+              {overrides > 0 && <span title="Kartenregeln übergangen"> · ⚠ {overrides}</span>}
+            </span>
+          </div>
+        }
+      >
         <div className="task-q">
           Ziel: <strong data-testid="nav-target">{task.targetName}</strong>
+        </div>
+        <div className="task-hint" data-testid="nav-start-info">
+          Start: {own ? `${own.label} – ` : ''}
+          {startText}
+          {ownGap > OWN_GAP ? ` (nächste befahrbare Stelle, ca. ${formatDistance(ownGap)} vom gespeicherten Punkt)` : ''}
+          {!state.history.length && state.status === 'fahrt' && lead > 30 ? `. Bis zur ersten Entscheidung sind es ${formatDistance(lead)}` : ''}.
         </div>
         <div className="task-hint" data-testid="nav-where">
           {state.status !== 'fahrt'
@@ -351,11 +497,13 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
                   ? `Du fährst ${onStreet(curName)} Richtung ${compassName(heading)}.`
                   : `Du fährst Richtung ${compassName(heading)}.`}
         </div>
-      </div>
+        {!ended && <StreetCluesPanel ctl={clues} disabled={busy} note="Jeder Hinweis zählt als kleine Hilfe (−3 %)." />}
+      </InfoPanel>
       <MapView ds={ds} onReady={setHandle} allowRotate className="trainer-map" imagery={settings.imagery}>
         <OrientationBar
           headingLabel="Fahrtrichtung"
-          onHeading={() => handle && here && handle.map.easeTo({ center: here, bearing: heading, duration: 400, padding: lookAhead(handle) })}
+          headingOn={headingUp}
+          onHeading={toggleHeading}
           imagery={settings.imagery}
           onImagery={(v) => update({ imagery: v })}
         />
@@ -363,75 +511,29 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
       {!ended && (
         <div className="choices nav-panel" data-testid="nav-panel">
           {(fb || hint) && (
-            <div className={`nav-msg ${fb && !fb.ok ? 'bad' : 'ok'}`} data-testid="nav-fb" role="status">
-              {fb?.text}
-              {hint && <span className="nav-hint"> {hint}</span>}
-            </div>
+            <InfoPanel id="hinweis" title={fb && !fb.ok ? 'Umweg' : 'Hinweis'} summary={hint ?? fb?.text} className={`nav-msg ${fb && !fb.ok ? 'bad' : 'ok'}`} testId="nav-fb" role="status" head={<span className="ip-title">{fb?.text ?? hint}</span>}>
+              {fb && hint && <p className="nav-hint">{hint}</p>}
+              {options.some((o) => o.rule) && ruleHint}
+            </InfoPanel>
           )}
-          <div className="nav-options">
-            {options.map((o, i) => (
-              <button
-                key={`${o.step.edge}-${o.step.forward}`}
-                type="button"
-                className={`btn choice nav-opt ${showBest && i === bestIdx ? 'best' : ''} ${o.rule ? 'rule' : ''}`}
-                disabled={busy}
-                onClick={() => choose(i)}
-                title={o.rule ? `${cap(ruleNote(o))} – trotzdem wählbar` : undefined}
-                data-testid={`nav-opt-${i}`}
-                data-rule={o.rule ?? ''}
-              >
-                <span className="nav-arrow" aria-hidden="true">
-                  {turnArrow(o.turn)}
-                </span>
-                <span className="nav-opt-text">
-                  <span>{labels[i]}</span>
-                  {o.rule && <small className="nav-rule">⚠ {ruleNote(o)}</small>}
-                </span>
-              </button>
-            ))}
-            {deadEnd && turnAround && (
-              <button
-                type="button"
-                className={`btn choice nav-opt ${turnAround.rule ? 'rule' : ''}`}
-                disabled={busy}
-                onClick={wenden}
-                title={turnAround.rule ? `${cap(ruleNote(turnAround))} – trotzdem wählbar` : 'Hier wenden'}
-                data-testid="nav-deadend-turn"
-                data-rule={turnAround.rule ?? ''}
-              >
-                <span className="nav-arrow" aria-hidden="true">
-                  ↶
-                </span>
-                <span className="nav-opt-text">
-                  <span>Wenden</span>
-                  {turnAround.rule && <small className="nav-rule">⚠ {ruleNote(turnAround)}</small>}
-                </span>
-              </button>
-            )}
-          </div>
-          {(options.some((o) => o.rule) || turnAround?.rule) && (
-            <p className="muted small nav-rule-hint" data-testid="nav-rule-hint">
-              ⚠ = laut Kartendaten nicht erlaubt – du kannst trotzdem so fahren; es wird vermerkt, zählt aber nicht als Fehler.
-            </p>
-          )}
+          <CompassRose
+            className="nav-options"
+            testId="nav-options"
+            label="Mögliche Richtungen (Norden oben)"
+            center={
+              <span className="rose-me" title={`Du kommst an in Richtung ${compassName(heading)}`}>
+                <svg viewBox="0 0 40 40" width="34" height="34" style={{ transform: `rotate(${heading}deg)` }}>
+                  <path d="M20 4 30 30 20 24 10 30Z" fill="#e8590c" stroke="#fff" strokeWidth="2" strokeLinejoin="round" />
+                </svg>
+              </span>
+            }
+            cell={(sec) => (cells[sec].length ? cells[sec].map(({ i }) => (i < 0 ? turnButton(sec) : optionButton(i, sec))) : null)}
+          />
+          {!(fb || hint) && options.some((o) => o.rule) && ruleHint}
           <div className="row nav-tools">
             <button type="button" className="btn" disabled={busy || !state.history.length} onClick={() => undo(1)} data-testid="nav-undo">
               ↶ Rückgängig
             </button>
-            {!deadEnd && turnAround && (
-              <button
-                type="button"
-                className={`btn nav-turn ${turnAround.rule ? 'rule' : ''}`}
-                disabled={busy}
-                onClick={wenden}
-                title={turnAround.rule ? `Wenden: ${ruleNote(turnAround)} – trotzdem wählbar` : 'Hier wenden'}
-                aria-label={turnAround.rule ? `Wenden (${ruleNote(turnAround)})` : 'Wenden'}
-                data-testid="nav-turn"
-                data-rule={turnAround.rule ?? ''}
-              >
-                Wenden{turnAround.rule ? ' ⚠' : ''}
-              </button>
-            )}
             <button type="button" className={`btn ${menu ? 'primary' : ''}`} aria-expanded={menu} disabled={busy} onClick={() => {
                 setMenu((m) => !m);
                 setMenuErr(null);
@@ -498,11 +600,36 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
         </div>
       )}
       {ended && summary && (
-        <div className={`sheet tone-${summary.reached ? (summary.score >= 0.75 ? 'ok' : 'warn') : 'bad'}`} data-testid="nav-result">
-          <div className="sheet-head">
-            <strong>{summary.reached ? `Ziel erreicht: ${task.targetName}` : `Nicht erreicht: ${task.targetName}`}</strong>
-            <span>{pct(summary.score)}</span>
-          </div>
+        <InfoPanel
+          id="loesung"
+          title="Auswertung"
+          summary={`${summary.reached ? 'Ziel erreicht' : 'Nicht erreicht'} · ${pct(summary.score)}`}
+          className={`sheet tone-${summary.reached ? (summary.score >= 0.75 ? 'ok' : 'warn') : 'bad'}`}
+          testId="nav-result"
+          head={
+            <div className="sheet-head">
+              <strong>{summary.reached ? `Ziel erreicht: ${task.targetName}` : `Nicht erreicht: ${task.targetName}`}</strong>
+              <span>{pct(summary.score)}</span>
+            </div>
+          }
+          footer={
+            <div className="row ip-actions">
+              {state.history.length > 0 && !recorded && (
+                <button type="button" className="btn" onClick={() => undo(1)} data-testid="nav-result-undo">
+                  ↶ Rückgängig
+                </button>
+              )}
+              {onNext && (
+                <button type="button" className="btn primary" onClick={() => finish(true)} data-testid="nav-next">
+                  Nächstes Ziel
+                </button>
+              )}
+              <button type="button" className={`btn ${onNext ? '' : 'primary'}`} onClick={() => finish(false)} data-testid="nav-finish">
+                Abschließen
+              </button>
+            </div>
+          }
+        >
           <table className="table small">
             <tbody>
               <tr>
@@ -526,7 +653,7 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
               <tr>
                 <td>Hilfen</td>
                 <td className="num" data-testid="nav-helps">
-                  {summary.helps}
+                  {summary.helps + summary.clues} {summary.clues > 0 && <span className="muted">(davon {summary.clues} Lagehinweis{summary.clues === 1 ? '' : 'e'})</span>}
                 </td>
               </tr>
               {summary.overrides > 0 && (
@@ -563,28 +690,14 @@ export function NavSimRunner({ ds, area, level, names, fixedStart, embedded, onD
                 ))}
             </ul>
           )}
-          <p className="muted small">Grün gestrichelt: kürzester erlaubter Weg vom Start. {state.status === 'aufgegeben' ? 'Orange: Weg ab deiner Position.' : ''} Rot: Zielstraße.</p>
-          <div className="row">
-            {state.history.length > 0 && !recorded && (
-              <button type="button" className="btn" onClick={() => undo(1)} data-testid="nav-result-undo">
-                ↶ Rückgängig
-              </button>
-            )}
-            {onNext && (
-              <button type="button" className="btn primary" onClick={() => finish(true)} data-testid="nav-next">
-                Nächstes Ziel
-              </button>
-            )}
-            <button type="button" className={`btn ${onNext ? '' : 'primary'}`} onClick={() => finish(false)} data-testid="nav-finish">
-              Abschließen
-            </button>
-          </div>
-        </div>
+          <p className="muted small">Grün gestrichelt: kürzester erlaubter Weg vom Start. {state.status === 'aufgegeben' ? 'Orange: Weg ab deiner Position.' : ''} Rot: Zielstraße. Grüner Punkt: Start.</p>
+        </InfoPanel>
       )}
     </div>
   );
 }
 
+const RULE_SHORT: Record<NavRule, string> = { einbahn: 'Einbahnstraße', abbiegeverbot: 'Abbiegeverbot', wendeverbot: 'nicht erlaubt' };
 const since = (t: number) => performance.now() - t;
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const toLabel = (t: NavTask) => `${t.startStreet} → ${t.targetName}`;

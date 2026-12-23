@@ -6,7 +6,7 @@
 const FEM = /(straße|strasse|allee|gasse|chaussee|promenade|brücke|höhe|heide|twete|stiege|aue|wiese|senke|zeile|furt|bahn|mühle|kuhle|egge|siedlung|brede|breede|breite|schanze|halde|insel|lehne|riege|wende|mark|helle|weide|bleiche|freiheit)$/i;
 const MASC = /(weg|ring|damm|platz|pfad|steig|graben|markt|wall|kamp|hof|berg|winkel|busch|bach|grund|garten|park|stieg|teich|anger|brink|esch|kopf|knapp|rain|hagen|siek|stern|sand|krug|baum|blick|bogen|hang|bühl|deich|kanal|forst|wald|turm|see|bült|kolk|horst|acker|boulevard|hammer|patt)$/i;
 const NEUT = /(feld|tal|holz|dorf|haus|land|moor|ufer|heim|eck|gut|werk|venn|loh|bruch|fenn|ried|viertel|quartier|tor|kreuz|stück)$/i;
-const PREFIX = /^(Am|An|Auf|Im|In|Zum|Zur|Hinter|Hinterm|Unter|Unterm|Vor|Vorm|Über|Bei|Beim|Zu|Vom|Von|Ums|Ins|Alte|Alter|Altes|Alten|Neue|Neuer|Neues|Kleine|Kleiner|Kleines|Große|Großer|Großes|Hohe|Hoher|Hohes|Lange|Langer|Langes|Rote|Roter|Schöne|Sieben)\b/;
+const PREFIX = /^(Am|An|Auf|Im|In|Zum|Zur|Hinter|Hinterm|Unter|Unterm|Vor|Vorm|Über|Bei|Beim|Zu|Vom|Von|Ums|Ins|Alte|Alter|Altes|Alten|Neue|Neuer|Neues|Kleine|Kleiner|Kleines|Große|Großer|Großes|Hohe|Hoher|Hohes|Lange|Langer|Langes|Rote|Roter|Schöne|Sieben|Obere|Oberer|Oberes|Oberen|Untere|Unterer|Unteres|Unteren|Mittlere|Mittlerer)\b/;
 
 export type Genus = 'f' | 'm' | 'n';
 
@@ -47,4 +47,22 @@ export function toStreet(name: string): string {
 export function theStreet(name: string): string {
   const g = streetGenus(name);
   return g === 'f' ? `die ${name}` : g === 'm' ? `der ${name}` : g === 'n' ? `das ${name}` : `die Straße „${name}“`;
+}
+
+/** Dativ ohne Präposition: „(zwischen) der Gütersloher Straße“ / „dem Ehlentruper Weg“ */
+export function datStreet(name: string): string {
+  const g = streetGenus(name);
+  return g === 'f' ? `der ${name}` : g === 'm' || g === 'n' ? `dem ${name}` : `der Straße „${name}“`;
+}
+
+/** „an der Gütersloher Straße“ / „am Ehlentruper Weg“ */
+export function atStreet(name: string): string {
+  const g = streetGenus(name);
+  return g === 'f' ? `an der ${name}` : g === 'm' || g === 'n' ? `am ${name}` : `an der Straße „${name}“`;
+}
+
+/** Akkusativ ohne Präposition: „(kreuzt) die Gütersloher Straße“ / „den Ehlentruper Weg“ / „das Wöhrmannsfeld“ */
+export function accStreet(name: string): string {
+  const g = streetGenus(name);
+  return g === 'f' ? `die ${name}` : g === 'm' ? `den ${name}` : g === 'n' ? `das ${name}` : `die Straße „${name}“`;
 }

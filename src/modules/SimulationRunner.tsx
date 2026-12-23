@@ -8,11 +8,13 @@ import { canTraverse } from '../routing/graph';
 import { scoreFromDistance, shuffle } from '../learning/quiz';
 import { persistAnswer } from '../learning/answerQueue';
 import { logError } from '../storage/errorLog';
+import { InfoPanel } from '../components/InfoPanel';
 import { useAnswerKey, useStepRef, useStepState } from '../components/StepMemory';
 import { useSessionLog } from '../learning/session';
 import { MapView, type MapHandle } from '../map/MapView';
 import { useOrientation } from '../map/useOrientation';
-import { kvGet, kvSet } from '../storage/db';
+import { kvGet } from '../storage/db';
+import { appendSimHistory, loadSimHistory, type SimHistoryEntry } from '../learning/simHistory';
 import { crossingInArea, nearbyNames } from '../tasks/simQuestions';
 import { createProvider, MapillaryProvider, PanoramaxProvider, rankImages, type StreetImage } from '../streetview/provider';
 import { correctionMap, imageKey, type ImageCorrection } from '../learning/corrections';
@@ -31,26 +33,11 @@ import type { RouteFeedback } from '../routing/evaluate';
 import { onStreet } from '../data/grammar';
 
 type Phase = 'loading' | 'where' | 'questions' | 'route' | 'summary';
-export interface SimHistoryEntry {
-  ts: number;
-  point: LngLat;
-  street: string;
-  scores: Record<string, number>;
-  image?: string;
-  /** ab v0.4: Angaben zum Foto für die nachträgliche Prüfung/Korrektur */
-  provider?: 'mapillary' | 'panoramax';
-  imagePoint?: LngLat;
-  heading?: number | null;
-  streetId?: string;
-  url?: string;
-  link?: string;
-  stage?: number;
-}
-
 /** Verlaufseintrag inkl. Bildangaben */
-export function historyEntry(start: SimStart, image: StreetImage | null, scores: Record<string, number>, stage?: number): SimHistoryEntry {
+export function historyEntry(start: SimStart, image: StreetImage | null, scores: Record<string, number>, stage?: number, crossings?: LngLat[]): SimHistoryEntry {
   return {
     ts: Date.now(), point: start.point, street: start.street.name, scores: { ...scores }, stage,
+    ...(crossings?.length ? { crossings } : {}),
     ...(image ? { image: image.id, provider: image.provider, imagePoint: image.point, heading: image.heading, streetId: start.street.id, url: image.url, link: image.link } : {}),
   };
 }
@@ -115,11 +102,14 @@ export async function findSimStart(
   area: AreaFilter | null | undefined,
   settingsIn: { mapillaryToken?: string; photoSource?: 'auto' | 'mapillary' | 'panoramax' | 'none' },
   useStreetView: boolean,
+  /** zusätzliche Bewertung eines Startorts aus dem Verlauf: 0 = gut, je größer, desto ungünstiger (z. B. Vorausschau) */
+  rate?: (hist: SimHistoryEntry[]) => (s: SimStart) => number,
 ): Promise<{ start: SimStart | null; image: StreetImage | null; note: string | null }> {
   // aktuelle Einstellungen direkt lesen (Token könnte gerade erst eingetragen worden sein)
   const settings = { ...settingsIn, ...(await kvGet<Partial<typeof settingsIn>>('settings', {})) };
-  const hist = await kvGet<SimHistoryEntry[]>('simHistory', []);
+  const hist = await loadSimHistory();
   const avoid = hist.slice(-60).map((h) => h.point);
+  const penalty = rate?.(hist);
   const usedImages = new Set(hist.map((h) => h.image).filter(Boolean));
   const provider = useStreetView ? createProvider(settings) : null;
   const corrections = await correctionMap().catch(() => new Map<string, ImageCorrection>());
@@ -140,13 +130,16 @@ export async function findSimStart(
       // wenige Fotos in Bielefeld: gezielt Orte mit Foto im Gebiet suchen
       const bb = area?.bbox ?? ds.meta.bbox;
       const imgs = shuffle((await provider.search(bb, 300)).filter((i) => !usedImages.has(i.id)));
+      let bestBad = Infinity;
       for (const i of imgs) {
         if (avoid.some((p) => haversine(p, i.point) < 300)) continue;
         const s = fromImage(i);
-        if (s) {
+        const bad = s ? (penalty?.(s) ?? 0) : Infinity;
+        if (s && bad < bestBad) {
           chosen = s;
           img = i;
-          break;
+          bestBad = bad;
+          if (!bad) break;
         }
       }
       if (!img) note = 'Im gewählten Gebiet gibt es bei Panoramax (noch) keine passenden Straßenfotos. Orientierung über das Luftbild. Mit einem Mapillary-Token (Einstellungen) gibt es deutlich mehr Fotos.';
@@ -154,7 +147,7 @@ export async function findSimStart(
       // Mapillary: um mehrere zufällige Orte im Umkreis von 200 m suchen, Start auf den Aufnahmeort legen
       let tried = 0;
       for (let i = 0; i < 10 && !img; i++) {
-        const s = pickSimStart(ds, { area, avoid });
+        const s = pickSimStart(ds, { area, avoid, penalty });
         if (!s) break;
         tried++;
         // alle brauchbaren Bilder im Umkreis der Reihe nach prüfen (bereits benutzte und korrigierte zuletzt/nie)
@@ -162,7 +155,7 @@ export async function findSimStart(
         const usable = rankImages(all.filter((i) => i.headingReliable && i.heading !== null && !usedImages.has(i.id)), s.point, s.heading);
         for (const cand of usable.slice(0, 12)) {
           const st = fromImage(cand);
-          if (st) {
+          if (st && !(penalty && i < 7 && penalty(st) > 0)) {
             img = cand;
             chosen = st;
             break;
@@ -175,7 +168,7 @@ export async function findSimStart(
   } catch (e) {
     note = `${(e as Error).message} Orientierung über das Luftbild.`;
   }
-  if (!chosen) chosen = pickSimStart(ds, { area, avoid });
+  if (!chosen) chosen = pickSimStart(ds, { area, avoid, penalty });
   return { start: chosen, image: img, note };
 }
 
@@ -364,9 +357,7 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
       const l = series.entries[subs.indexOf('locate')];
       if (l?.tap) answers.position = l.tap;
       persistAnswer({ id: `location:${start.street.id}`, kind: 'location', ref: start.street.id, label: `Standort ${start.street.name}`, district: start.street.d[0]?.n, module: 'simulation', score: avg, ms: performance.now() - t0.current, slowMs: 180000, dedupeKey: answerKey('end'), detail: { ...scores.current, answers, ...imageDetail(start, image), ...(usedAll.length ? { tips: usedAll.map((t) => t.id), tipCost: Math.round((usedAll.reduce((a, t) => a + t.cost, 0) / Math.max(1, subs.length)) * 100) / 100 } : {}), headingSource: start.headingSource }, streets: [start.street.id] });
-      kvGet<SimHistoryEntry[]>('simHistory', [])
-        .then((hist) => kvSet('simHistory', [...hist, historyEntry(start, image, scores.current)].slice(-300)))
-        .catch((e) => logError('Simulationsverlauf speichern', e, { silent: true }));
+      appendSimHistory(historyEntry(start, image, scores.current)).catch((e) => logError('Simulationsverlauf speichern', e, { silent: true }));
       session.finish().catch((e) => logError('Trainingseinheit speichern', e, { silent: true }));
     }
     setPhase('summary');
@@ -450,38 +441,47 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
   const question = sub === 'where' ? 'Auf welcher Straße befindest du dich?' : sub === 'next' ? 'Welche Straße erreichst du als Nächstes, wenn du geradeaus weiterfährst?' : 'Wo in Bielefeld bist du? Tippe deine Position auf der Übersichtskarte.';
   return (
     <div className={`trainer ${embedded ? 'embedded' : ''} ${hasImage ? 'with-image' : ''}`}>
-      <div className="task-bar">
-        <div className="task-meta">
-          <span className="pill">Simulation</span>
-          <span className="fr-hint" data-testid="fr-hint" title={start.headingSource === 'bild' ? 'Richtung aus Bilddaten (berechnete Blickrichtung)' : 'Richtung aus Straßenverlauf'}>
-            <span className="fr-arrow" style={{ transform: `rotate(${start.heading}deg)` }} aria-hidden="true">
-              ↑
+      <InfoPanel
+        id="aufgabe"
+        title="Frage"
+        summary={question}
+        className="task-bar"
+        head={
+          <div className="task-meta">
+            <span className="pill">Simulation</span>
+            <span className="fr-hint" data-testid="fr-hint" title={start.headingSource === 'bild' ? 'Richtung aus Bilddaten (berechnete Blickrichtung)' : 'Richtung aus Straßenverlauf'}>
+              <span className="fr-arrow" style={{ transform: `rotate(${start.heading}deg)` }} aria-hidden="true">
+                ↑
+              </span>
+              {fr}
             </span>
-            {fr}
-          </span>
-          <span className="grow" />
-          {!locked && <TipButton ctl={tips} />}
-        </div>
+            <span className="grow" />
+            {!locked && <TipButton ctl={tips} />}
+          </div>
+        }
+        footer={
+          deferred && !tapCtl.isPending && (
+            <div className="row series-row" data-testid="series-bar">
+              {!series.isLast ? (
+                <button type="button" className="btn primary grow" onClick={next} data-testid="series-next">
+                  {status[series.idx] === 'answered' ? 'Weiter' : 'Überspringen'} ›
+                </button>
+              ) : (
+                <button type="button" className="btn primary grow" onClick={evaluateAll} data-testid="series-evaluate">
+                  Auswerten
+                </button>
+              )}
+            </div>
+          )
+        }
+      >
         <SubtaskNav count={subs.length} current={series.idx} frontier={series.frontier} status={status} onGo={(i) => { setPeek(false); series.go(i); }} label="Frage" />
         <div className="task-q" data-testid="sim-question">
           {question}
         </div>
         {svNote && series.idx === 0 && <div className="task-hint">{svNote}</div>}
         <TipList ctl={tips} />
-        {deferred && !tapCtl.isPending && (
-          <div className="row series-row" data-testid="series-bar">
-            {!series.isLast ? (
-              <button type="button" className="btn primary grow" onClick={next} data-testid="series-next">
-                {status[series.idx] === 'answered' ? 'Weiter' : 'Überspringen'} ›
-              </button>
-            ) : (
-              <button type="button" className="btn primary grow" onClick={evaluateAll} data-testid="series-evaluate">
-                Auswerten
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+      </InfoPanel>
       {hasImage && (
         <figure className="street-image">
           <img
@@ -547,25 +547,33 @@ export function SimulationRunner({ ds, area, withRoute, useStreetView, onDone, e
         </div>
       )}
       {res && (
-        <div className={`sheet tone-${res.score >= 0.75 ? 'ok' : res.score >= 0.4 ? 'warn' : 'bad'}`} data-testid="sim-feedback">
-          <p>{res.text}</p>
+        <InfoPanel
+          id="loesung"
+          title="Lösung"
+          summary={res.text}
+          className={`sheet tone-${res.score >= 0.75 ? 'ok' : res.score >= 0.4 ? 'warn' : 'bad'}`}
+          testId="sim-feedback"
+          head={<p className="ip-lead">{res.text}</p>}
+          footer={
+            reviewing ? (
+              <button type="button" className="btn primary block" onClick={() => series.go(series.frontier)}>
+                Zur aktuellen Frage ({series.frontier + 1})
+              </button>
+            ) : (
+              <button type="button" className="btn primary block" onClick={next} autoFocus data-testid="sim-next">
+                {series.isLast ? (withRoute ? 'Weiter: Ziel suchen und Route planen' : 'Abschließen') : 'Weiter'}
+              </button>
+            )
+          }
+        >
           {res.cmpText && <p className="note small">{res.cmpText}</p>}
           {res.score < res.raw && (
             <p className="muted small">
               Mit Tipp: {Math.round(res.raw * 100)} % → {Math.round(res.score * 100)} %
             </p>
           )}
-          {reviewing ? (
-            <button type="button" className="btn primary block" onClick={() => series.go(series.frontier)}>
-              Zur aktuellen Frage ({series.frontier + 1})
-            </button>
-          ) : (
-            <button type="button" className="btn primary block" onClick={next} autoFocus data-testid="sim-next">
-              {series.isLast ? (withRoute ? 'Weiter: Ziel suchen und Route planen' : 'Abschließen') : 'Weiter'}
-            </button>
-          )}
           {series.isLast && withRoute && <p className="muted small">Mit der Routenaufgabe werden diese Antworten festgeschrieben (die Karte zeigt dann deinen Standort).</p>}
-        </div>
+        </InfoPanel>
       )}
     </div>
   );

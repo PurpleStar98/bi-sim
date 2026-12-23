@@ -34,6 +34,10 @@ export interface Settings {
   autoNext: number;
   /** beim Öffnen der App den zuletzt unterbrochenen Durchgang direkt fortsetzen */
   resumeOnStart: boolean;
+  /** eingeklappte Informationsbereiche (gilt für alle Übungen; Schlüssel = Art des Bereichs) */
+  collapsed: Record<string, boolean>;
+  /** Navigationssimulation: Karte in Fahrtrichtung drehen (sonst Norden oben, passend zum festen Richtungsfeld) */
+  navHeadingUp: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -62,6 +66,8 @@ export const DEFAULT_SETTINGS: Settings = {
   zoomDragUp: true,
   autoNext: 6,
   resumeOnStart: true,
+  collapsed: {},
+  navHeadingUp: false,
 };
 
 interface Ctx {

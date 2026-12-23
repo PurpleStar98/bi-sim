@@ -10,6 +10,16 @@
 
 export const COMPASS8 = ['Norden', 'Nordosten', 'Osten', 'Südosten', 'Süden', 'Südwesten', 'Westen', 'Nordwesten'] as const;
 export type CompassName = (typeof COMPASS8)[number];
+/** Kürzel in derselben Reihenfolge (0 = Norden, im Uhrzeigersinn) */
+export const COMPASS_ABBR = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'] as const;
+/** Pfeile bei „Norden oben“ */
+export const COMPASS_ARROW = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'] as const;
+/**
+ * Feste Plätze der acht Richtungen in einem 3×3-Raster (zeilenweise, Mitte = null): Norden oben, Osten rechts,
+ * Süden unten, Westen links. Der Platz hängt ausschließlich von der Himmelsrichtung ab – nie von Zahl oder
+ * Reihenfolge der abzweigenden Straßen.
+ */
+export const COMPASS_GRID: readonly (number | null)[] = [7, 0, 1, 6, null, 2, 5, 4, 3];
 
 /** Winkel auf [0, 360) normieren (auch negative Werte und Werte ≥ 360). Nicht-endliche Werte ergeben NaN. */
 export function normDeg(d: number): number {
@@ -28,6 +38,16 @@ export function angleDelta(a: number, b: number): number {
 /** Sektor 0..7 (0 = Norden) */
 export function sectorOf(deg: number): number {
   return Math.floor((normDeg(deg) + 22.5) / 45) % 8;
+}
+
+/** Verteilt Einträge nach ihrer geografischen Richtung auf die acht Sektoren (Index 0 = Norden … 7 = Nordwesten) */
+export function bySector<T>(items: T[], headingOf: (t: T) => number): T[][] {
+  const out: T[][] = Array.from({ length: 8 }, () => []);
+  for (const it of items) {
+    const k = sectorOf(headingOf(it));
+    if (Number.isInteger(k)) out[k].push(it);
+  }
+  return out;
 }
 
 export function compassName8(deg: number): CompassName {
